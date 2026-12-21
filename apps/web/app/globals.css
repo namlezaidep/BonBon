@@ -1,0 +1,23 @@
+@import "tailwindcss";
+:root { color-scheme:light; --background:#f5f8f6; --foreground:#16261f; }
+body { margin:0; background:var(--background); color:var(--foreground); font-family:Arial,sans-serif; }
+.account-shell { max-width:44rem; margin:0 auto; padding:clamp(1.25rem,5vw,4rem) 1rem; font-family:"Segoe UI",system-ui,sans-serif; }
+.account-panel { display:grid; gap:1rem; padding:clamp(1.25rem,4vw,2.5rem); background:#fff; border:1px solid #dce7df; border-top:4px solid #176045; border-radius:0 0 1rem 1rem; }
+.account-panel h1 { font-size:clamp(1.75rem,4vw,2.625rem); line-height:1.15; letter-spacing:-.035em; font-weight:700; }
+.account-panel h2 { font-size:1.125rem; font-weight:650; }
+.account-form { display:grid; gap:.55rem; }
+.account-form label { margin-top:.5rem; font-weight:650; }
+.account-form input { color:#16261f; background:#fafcf9; border:1px solid #82968a; border-radius:.5rem; padding:.7rem .85rem; min-height:2.75rem; width:100%; }
+.account-panel :is(input,button,a,summary):focus-visible { outline:3px solid #176045; outline-offset:3px; }
+.account-primary { margin-top:.65rem; min-height:2.75rem; border-radius:.5rem; background:#176045; color:#fff; padding:.65rem 1rem; font-weight:650; }
+.account-panel button:disabled { opacity:.6; cursor:wait; }
+.account-panel a { color:#176045; text-decoration:underline; text-underline-offset:.2em; }
+.account-links,.account-actions { display:flex; flex-wrap:wrap; gap:.65rem 1.2rem; font-weight:600; }
+.account-actions button { min-height:2.75rem; border:1px solid #82968a; padding:.4rem .8rem; border-radius:.5rem; }
+.account-note { color:#465c51; font-size:.925rem; }
+.account-error,.account-status { padding:.65rem .8rem; border-inline-start:3px solid currentColor; }
+.account-error { background:#fff2ef; color:#912c22; }
+.account-status { background:#eaf5ee; color:#15553c; }
+.account-contacts li { display:flex; justify-content:space-between; flex-wrap:wrap; gap:.3rem 1rem; border-bottom:1px solid #dce7df; padding:.45rem 0; overflow-wrap:anywhere; }
+.account-panel details { border-top:1px solid #dce7df; padding-top:.7rem; }
+.account-panel summary { cursor:pointer; font-weight:650; }

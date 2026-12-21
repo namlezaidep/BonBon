@@ -1,0 +1,106 @@
+generator client {
+  provider = "prisma-client-js"
+}
+datasource db {
+  provider = "postgresql"
+}
+model Account {
+  id String @id @db.Uuid
+  passwordHash String @map("password_hash")
+  status String
+  version Int @default(1)
+  createdAt DateTime @default(now()) @db.Timestamptz(6) @map("created_at")
+  updatedAt DateTime @updatedAt @db.Timestamptz(6) @map("updated_at")
+  contacts VerifiedContact[]
+  sessions Session[]
+  roleGrants RoleGrant[] @relation("Grantee")
+  grantsMade RoleGrant[] @relation("Grantor")
+  auditEvents AuditEvent[]
+  documentReviews IdentityDocumentReview[] @relation("Applicant")
+  reviewsMade IdentityDocumentReview[] @relation("Reviewer")
+  @@map("account")
+}
+model VerifiedContact {
+  id String @id @db.Uuid
+  accountId String @map("account_id") @db.Uuid
+  kind String
+  normalized String
+  verifiedAt DateTime? @db.Timestamptz(6) @map("verified_at")
+  createdAt DateTime @default(now()) @db.Timestamptz(6) @map("created_at")
+  updatedAt DateTime @default(now()) @updatedAt @db.Timestamptz(6) @map("updated_at")
+  account Account @relation(fields:[accountId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  challenges ContactChallenge[]
+  @@unique([kind,normalized])
+  @@map("verified_contact")
+}
+model Session {
+  id String @id @db.Uuid
+  accountId String @map("account_id") @db.Uuid
+  familyId String @map("family_id") @db.Uuid
+  tokenHash String @map("token_hash") @unique
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(6)
+  idleExpiresAt DateTime? @map("idle_expires_at") @db.Timestamptz(6)
+  createdAt DateTime @default(now()) @db.Timestamptz(6) @map("created_at")
+  rotatedAt DateTime? @map("rotated_at") @db.Timestamptz(6)
+  revokedAt DateTime? @map("revoked_at") @db.Timestamptz(6)
+  account Account @relation(fields:[accountId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  @@index([familyId],map:"session_family_idx")
+  @@map("session")
+}
+model RoleGrant {
+  id String @id @db.Uuid
+  accountId String @map("account_id") @db.Uuid
+  role String
+  profile String?
+  scopeId String? @map("scope_id") @db.Uuid
+  branchId String? @map("branch_id") @db.Uuid
+  grantedBy String? @map("granted_by") @db.Uuid
+  effectiveAt DateTime @map("effective_at") @db.Timestamptz(6)
+  expiresAt DateTime? @map("expires_at") @db.Timestamptz(6)
+  revokedAt DateTime? @map("revoked_at") @db.Timestamptz(6)
+  account Account @relation("Grantee",fields:[accountId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  grantor Account? @relation("Grantor",fields:[grantedBy],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  @@map("role_grant")
+}
+model ContactChallenge {
+  contactId String @map("contact_id") @db.Uuid
+  purpose String
+  codeHash String @map("code_hash")
+  issuedAt DateTime @map("issued_at") @db.Timestamptz(6)
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(6)
+  consumedAt DateTime? @map("consumed_at") @db.Timestamptz(6)
+  contact VerifiedContact @relation(fields:[contactId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  @@id([contactId,purpose])
+  @@index([expiresAt],map:"contact_challenge_expiry_idx")
+  @@map("contact_challenge")
+}
+model IdentityDocumentReview {
+  id String @id @db.Uuid
+  accountId String @map("account_id") @db.Uuid
+  kind String
+  version Int
+  status String
+  reviewerId String? @map("reviewer_id") @db.Uuid
+  reason String?
+  decidedAt DateTime? @map("decided_at") @db.Timestamptz(6)
+  validUntil DateTime? @map("valid_until") @db.Timestamptz(6)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  applicant Account @relation("Applicant",fields:[accountId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  reviewer Account? @relation("Reviewer",fields:[reviewerId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  @@unique([accountId,kind,version])
+  @@map("identity_document_review")
+}
+model AuditEvent {
+  id String @id @db.Uuid
+  actorId String? @map("actor_id") @db.Uuid
+  correlationId String @map("correlation_id")
+  resourceType String @map("resource_type")
+  resourceId String? @map("resource_id") @db.Uuid
+  action String
+  at DateTime @default(now()) @db.Timestamptz(6)
+  detail Json @db.JsonB
+  actor Account? @relation(fields:[actorId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  @@index([resourceType, resourceId, at],map:"audit_resource_idx")
+  @@map("audit_event")
+}

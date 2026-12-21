@@ -1,0 +1,36 @@
+{
+  "name": "bonbon",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "engines": {
+    "node": "^22.18.0 || >=24"
+  },
+  "overrides": {
+    "@prisma/config": {
+      "effect": "3.22.1"
+    }
+  },
+  "scripts": {
+    "build:shared": "npm run build -w @bonbon/shared",
+    "dev:api": "npm run build:shared && npm run dev -w @bonbon/api",
+    "dev:web": "npm run build:shared && npm run dev -w @bonbon/web",
+    "build": "npm run build:shared && npm run build -w @bonbon/api && npm run build -w @bonbon/web",
+    "test": "node --test tests/unit/*.test.mjs",
+    "test:auth:unit": "npm run build:shared && npm run test:auth:unit -w @bonbon/api",
+    "test:integration": "npm run build:shared && npm run test:integration -w @bonbon/api",
+    "test:e2e": "npm run build:shared && playwright test",
+    "db:validate": "node scripts/db-command.mjs validate",
+    "db:generate": "node scripts/db-command.mjs generate",
+    "db:migrate": "node scripts/db-command.mjs migrate",
+    "db:seed": "node scripts/db-command.mjs seed"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.56.0",
+    "typescript": "^5.9.0",
+    "@types/node": "^22.0.0"
+  }
+}

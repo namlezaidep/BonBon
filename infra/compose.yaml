@@ -1,0 +1,21 @@
+name: bonbon-local
+services:
+  postgres:
+    image: postgres:17
+    command: ["postgres", "-c", "track_commit_timestamp=on"]
+    environment:
+      POSTGRES_USER: bonbon_dev
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set local password}
+      POSTGRES_DB: bonbon_dev
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - bonbon_pg17:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bonbon_dev -d bonbon_dev"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: "no"
+volumes:
+  bonbon_pg17:

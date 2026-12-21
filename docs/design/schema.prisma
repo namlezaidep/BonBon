@@ -1,0 +1,479 @@
+// DESIGN ONLY: scalar fields map SQL draft. SQL is authoritative for FK, CHECK,
+// partial indexes, exclusion, native constraints, immutable records.
+// Add/validate Prisma relations before migration; do not use db push on this draft.
+// Version-specific datasource/generator config must be confirmed at initialization.
+generator client {
+  provider = "prisma-client-js"
+}
+datasource db {
+  provider = "postgresql"
+  url = env("DATABASE_URL")
+}
+
+model Quote {
+  id String @id @db.Uuid
+  customerId String @db.Uuid @map("customer_id")
+  listingId String @db.Uuid @map("listing_id")
+  listingVersion Int @map("listing_version")
+  pickupDate DateTime @db.Date @map("pickup_date")
+  returnDate DateTime @db.Date @map("return_date")
+  rentVnd Decimal @db.Decimal(20, 0) @map("rent_vnd")
+  depositVnd Decimal @db.Decimal(20, 0) @map("deposit_vnd")
+  snapshot Json @db.JsonB
+  expiresAt DateTime @db.Timestamptz(6) @map("expires_at")
+  @@map("quote")
+}
+
+model Account {
+  id String @id @db.Uuid
+  passwordHash String @map("password_hash")
+  status String
+  version Int @default(1)
+  createdAt DateTime @default(now()) @db.Timestamptz(6) @map("created_at")
+  @@map("account")
+}
+
+model VerifiedContact {
+  id String @id @db.Uuid
+  accountId String @db.Uuid @map("account_id")
+  kind String
+  normalized String
+  verifiedAt DateTime? @db.Timestamptz(6) @map("verified_at")
+  @@unique([kind, normalized])
+  @@map("verified_contact")
+}
+
+model Session {
+  id String @id @db.Uuid
+  accountId String @db.Uuid @map("account_id")
+  familyId String @db.Uuid @map("family_id")
+  tokenHash String @unique @map("token_hash")
+  expiresAt DateTime @db.Timestamptz(6) @map("expires_at")
+  revokedAt DateTime? @db.Timestamptz(6) @map("revoked_at")
+  @@map("session")
+}
+
+model RoleGrant {
+  id String @id @db.Uuid
+  accountId String @db.Uuid @map("account_id")
+  role String
+  profile String?
+  scopeId String? @db.Uuid @map("scope_id")
+  grantedBy String? @db.Uuid @map("granted_by")
+  effectiveAt DateTime @db.Timestamptz(6) @map("effective_at")
+  revokedAt DateTime? @db.Timestamptz(6) @map("revoked_at")
+  @@map("role_grant")
+}
+
+model FileAsset {
+  id String @id @db.Uuid
+  uploaderId String? @db.Uuid @map("uploader_id")
+  objectKey String @unique @map("object_key")
+  sha256 String
+  mime String
+  bytes BigInt
+  scanState String @map("scan_state")
+  createdAt DateTime @default(now()) @db.Timestamptz(6) @map("created_at")
+  @@map("file_asset")
+}
+
+model Verification {
+  id String @id @db.Uuid
+  accountId String @db.Uuid @map("account_id")
+  kind String
+  version Int
+  status String
+  fileId String? @db.Uuid @map("file_id")
+  reviewerId String? @db.Uuid @map("reviewer_id")
+  expiresAt DateTime? @db.Timestamptz(6) @map("expires_at")
+  decision Json? @db.JsonB
+  @@unique([accountId, kind, version])
+  @@map("verification")
+}
+
+model Provider {
+  id String @id @db.Uuid
+  type String
+  ownerAccountId String @db.Uuid @map("owner_account_id")
+  status String
+  proof Json @db.JsonB
+  version Int @default(1)
+  @@map("provider")
+}
+
+model Branch {
+  id String @id @db.Uuid
+  providerId String @db.Uuid @map("provider_id")
+  name String
+  status String
+  @@unique([providerId, id])
+  @@map("branch")
+}
+
+model Membership {
+  id String @id @db.Uuid
+  accountId String @db.Uuid @map("account_id")
+  providerId String @db.Uuid @map("provider_id")
+  branchId String @db.Uuid @map("branch_id")
+  position String
+  effectiveAt DateTime @db.Timestamptz(6) @map("effective_at")
+  revokedAt DateTime? @db.Timestamptz(6) @map("revoked_at")
+  @@map("membership")
+}
+
+model Vehicle {
+  id String @id @db.Uuid
+  normalizedVin String? @unique @map("normalized_vin")
+  normalizedPlate String? @unique @map("normalized_plate")
+  readiness String
+  segment String
+  version Int @default(1)
+  @@map("vehicle")
+}
+
+model VehicleRight {
+  id String @id @db.Uuid
+  vehicleId String @db.Uuid @map("vehicle_id")
+  providerId String @db.Uuid @map("provider_id")
+  proofFileId String @db.Uuid @map("proof_file_id")
+  status String
+  effectiveAt DateTime @db.Timestamptz(6) @map("effective_at")
+  revokedAt DateTime? @db.Timestamptz(6) @map("revoked_at")
+  @@map("vehicle_right")
+}
+
+model VehicleBranchEvent {
+  id String @id @db.Uuid
+  vehicleId String @db.Uuid @map("vehicle_id")
+  providerId String @db.Uuid @map("provider_id")
+  branchId String @db.Uuid @map("branch_id")
+  effectiveAt DateTime @db.Timestamptz(6) @map("effective_at")
+  actorId String @db.Uuid @map("actor_id")
+  @@map("vehicle_branch_event")
+}
+
+model Listing {
+  id String @id @db.Uuid
+  vehicleId String @db.Uuid @map("vehicle_id")
+  providerId String @db.Uuid @map("provider_id")
+  branchId String? @db.Uuid @map("branch_id")
+  status String
+  dailyPrice Decimal @db.Decimal(20, 0) @map("daily_price")
+  version Int @default(1)
+  approval Json? @db.JsonB
+  @@unique([id, vehicleId])
+  @@unique([id, vehicleId, providerId])
+  @@map("listing")
+}
+
+model PolicyVersion {
+  id String @id @db.Uuid
+  kind String
+  version Int
+  status String
+  config Json @db.JsonB
+  approvedBy String? @db.Uuid @map("approved_by")
+  effectiveAt DateTime? @db.Timestamptz(6) @map("effective_at")
+  @@unique([kind, version])
+  @@map("policy_version")
+}
+
+model Booking {
+  id String @id @db.Uuid
+  customerId String @db.Uuid @map("customer_id")
+  listingId String @db.Uuid @map("listing_id")
+  vehicleId String @db.Uuid @map("vehicle_id")
+  providerId String @db.Uuid @map("provider_id")
+  branchId String? @db.Uuid @map("branch_id")
+  status String
+  clockState String? @map("clock_state")
+  approvedAt DateTime? @db.Timestamptz(6) @map("approved_at")
+  paymentDeadline DateTime? @db.Timestamptz(6) @map("payment_deadline")
+  version Int @default(1)
+  createdAt DateTime @default(now()) @db.Timestamptz(6) @map("created_at")
+  @@unique([id, vehicleId])
+  @@map("booking")
+}
+
+model BookingVersion {
+  id String @id @db.Uuid
+  bookingId String @db.Uuid @map("booking_id")
+  version Int
+  pickupDate DateTime @db.Date @map("pickup_date")
+  returnDate DateTime @db.Date @map("return_date")
+  rentVnd Decimal @db.Decimal(20, 0) @map("rent_vnd")
+  depositVnd Decimal @db.Decimal(20, 0) @map("deposit_vnd")
+  pricePolicyId String @db.Uuid @map("price_policy_id")
+  depositPolicyId String @db.Uuid @map("deposit_policy_id")
+  feePolicyId String @db.Uuid @map("fee_policy_id")
+  snapshot Json @db.JsonB
+  @@unique([bookingId, version])
+  @@unique([id, bookingId])
+  @@map("booking_version")
+}
+
+model ApprovalMarker {
+  id String @id @db.Uuid
+  bookingId String @unique @db.Uuid @map("booking_id")
+  approvalVersion Int @map("approval_version")
+  @@map("approval_marker")
+}
+
+model Amendment {
+  id String @id @db.Uuid
+  bookingId String @db.Uuid @map("booking_id")
+  fromVersion Int @map("from_version")
+  toVersion Int @map("to_version")
+  status String
+  consents Json @db.JsonB
+  @@unique([bookingId, toVersion])
+  @@unique([id, bookingId])
+  @@map("amendment")
+}
+
+model Reservation {
+  id String @id @db.Uuid
+  bookingId String @db.Uuid @map("booking_id")
+  vehicleId String @db.Uuid @map("vehicle_id")
+  amendmentId String? @db.Uuid @map("amendment_id")
+  startDate DateTime @db.Date @map("start_date")
+  endDate DateTime @db.Date @map("end_date")
+  releasedAt DateTime? @db.Timestamptz(6) @map("released_at")
+  @@map("reservation")
+}
+
+model Obligation {
+  id String @id @db.Uuid
+  bookingId String @db.Uuid @map("booking_id")
+  bookingVersionId String @db.Uuid @map("booking_version_id")
+  kind String
+  dueVnd Decimal @db.Decimal(20, 0) @map("due_vnd")
+  status String
+  @@unique([bookingVersionId, kind])
+  @@map("obligation")
+}
+
+model Checkout {
+  id String @id @db.Uuid
+  bookingId String @db.Uuid @map("booking_id")
+  status String
+  businessKey String @unique @map("business_key")
+  @@map("checkout")
+}
+
+model PaymentAttempt {
+  id String @id @db.Uuid
+  checkoutId String @db.Uuid @map("checkout_id")
+  gateway String
+  merchant String
+  requestKey String @map("request_key")
+  providerRef String? @map("provider_ref")
+  status String
+  @@unique([gateway, merchant, requestKey])
+  @@map("payment_attempt")
+}
+
+model PaymentReceipt {
+  id String @id @db.Uuid
+  attemptId String? @db.Uuid @map("attempt_id")
+  gateway String
+  merchant String
+  transactionRef String @map("transaction_ref")
+  outcome String
+  verifiedPaidAt DateTime? @db.Timestamptz(6) @map("verified_paid_at")
+  amountVnd Decimal @db.Decimal(20, 0) @map("amount_vnd")
+  currency String
+  evidenceHash String @map("evidence_hash")
+  receivedAt DateTime @default(now()) @db.Timestamptz(6) @map("received_at")
+  @@unique([gateway, merchant, transactionRef, outcome])
+  @@map("payment_receipt")
+}
+
+model Allocation {
+  id String @id @db.Uuid
+  receiptId String @db.Uuid @map("receipt_id")
+  obligationId String @db.Uuid @map("obligation_id")
+  amountVnd Decimal @db.Decimal(20, 0) @map("amount_vnd")
+  @@unique([receiptId, obligationId])
+  @@map("allocation")
+}
+
+model Contract {
+  id String @id @db.Uuid
+  bookingId String @db.Uuid @map("booking_id")
+  bookingVersionId String @db.Uuid @map("booking_version_id")
+  termsHash String @map("terms_hash")
+  status String
+  consent Json @db.JsonB
+  @@map("contract")
+}
+
+model HandoverRecord {
+  id String @id @db.Uuid
+  bookingId String @db.Uuid @map("booking_id")
+  kind String
+  actualAt DateTime @db.Timestamptz(6) @map("actual_at")
+  confirmedAt DateTime? @db.Timestamptz(6) @map("confirmed_at")
+  actorId String @db.Uuid @map("actor_id")
+  evidence Json @db.JsonB
+  supersedesId String? @db.Uuid @map("supersedes_id")
+  @@map("handover_record")
+}
+
+model Custody {
+  id String @id @db.Uuid
+  bookingId String @db.Uuid @map("booking_id")
+  vehicleId String @db.Uuid @map("vehicle_id")
+  openedAt DateTime @db.Timestamptz(6) @map("opened_at")
+  closedAt DateTime? @db.Timestamptz(6) @map("closed_at")
+  @@map("custody")
+}
+
+model CaseRecord {
+  id String @id @db.Uuid
+  bookingId String? @db.Uuid @map("booking_id")
+  kind String
+  status String
+  assignedTo String? @db.Uuid @map("assigned_to")
+  dueAt DateTime? @db.Timestamptz(6) @map("due_at")
+  evidence Json @db.JsonB
+  createdAt DateTime @default(now()) @db.Timestamptz(6) @map("created_at")
+  @@map("case_record")
+}
+
+model Dispute {
+  id String @id @db.Uuid
+  bookingId String @db.Uuid @map("booking_id")
+  status String
+  proposedVnd Decimal @db.Decimal(20, 0) @map("proposed_vnd")
+  approvedVnd Decimal? @db.Decimal(20, 0) @map("approved_vnd")
+  heldVnd Decimal @db.Decimal(20, 0) @map("held_vnd")
+  noticeAt DateTime? @db.Timestamptz(6) @map("notice_at")
+  disputeAt DateTime? @db.Timestamptz(6) @map("dispute_at")
+  dueAt DateTime? @db.Timestamptz(6) @map("due_at")
+  tier Int?
+  version Int @default(1)
+  @@map("dispute")
+}
+
+model DisputeEvent {
+  id String @id @db.Uuid
+  disputeId String @db.Uuid @map("dispute_id")
+  actorId String? @db.Uuid @map("actor_id")
+  kind String
+  at DateTime @db.Timestamptz(6)
+  detail Json @db.JsonB
+  @@map("dispute_event")
+}
+
+model MoneyCommand {
+  id String @id @db.Uuid
+  bookingId String @db.Uuid @map("booking_id")
+  sourceReceiptId String? @db.Uuid @map("source_receipt_id")
+  kind String
+  businessKey String @unique @map("business_key")
+  amountVnd Decimal @db.Decimal(20, 0) @map("amount_vnd")
+  status String
+  requesterId String? @db.Uuid @map("requester_id")
+  approverId String? @db.Uuid @map("approver_id")
+  externalRef String? @map("external_ref")
+  evidence Json? @db.JsonB
+  @@map("money_command")
+}
+
+model Journal {
+  id String @id @db.Uuid
+  sourceKey String @unique @map("source_key")
+  bookingId String? @db.Uuid @map("booking_id")
+  status String
+  currency String
+  postedAt DateTime? @db.Timestamptz(6) @map("posted_at")
+  @@map("journal")
+}
+
+model JournalLine {
+  id String @id @db.Uuid
+  journalId String @db.Uuid @map("journal_id")
+  accountCode String @map("account_code")
+  debit Decimal @default(0) @db.Decimal(20, 0)
+  credit Decimal @default(0) @db.Decimal(20, 0)
+  @@map("journal_line")
+}
+
+model Outbox {
+  id String @id @db.Uuid
+  eventKey String @unique @map("event_key")
+  eventType String @map("event_type")
+  payload Json @db.JsonB
+  createdAt DateTime @default(now()) @db.Timestamptz(6) @map("created_at")
+  dispatchedAt DateTime? @db.Timestamptz(6) @map("dispatched_at")
+  @@map("outbox")
+}
+
+model Job {
+  id String @id @db.Uuid
+  dedupKey String @unique @map("dedup_key")
+  kind String
+  status String
+  runAt DateTime @db.Timestamptz(6) @map("run_at")
+  leaseUntil DateTime? @db.Timestamptz(6) @map("lease_until")
+  attempts Int @default(0)
+  payload Json @db.JsonB
+  @@map("job")
+}
+
+model Delivery {
+  id String @id @db.Uuid
+  eventId String @db.Uuid @map("event_id")
+  accountId String @db.Uuid @map("account_id")
+  channel String
+  status String
+  proof Json? @db.JsonB
+  @@unique([eventId, accountId, channel])
+  @@map("delivery")
+}
+
+model ContactAttempt {
+  id String @id @db.Uuid
+  deliveryId String @db.Uuid @map("delivery_id")
+  actorId String? @db.Uuid @map("actor_id")
+  attemptNo Int @map("attempt_no")
+  at DateTime @db.Timestamptz(6)
+  outcome String
+  detail Json @db.JsonB
+  @@unique([deliveryId, attemptNo])
+  @@map("contact_attempt")
+}
+
+model AuditEvent {
+  id String @id @db.Uuid
+  actorId String? @db.Uuid @map("actor_id")
+  correlationId String @map("correlation_id")
+  resourceType String @map("resource_type")
+  resourceId String? @db.Uuid @map("resource_id")
+  action String
+  at DateTime @default(now()) @db.Timestamptz(6)
+  detail Json @db.JsonB
+  @@map("audit_event")
+}
+
+model Review {
+  id String @id @db.Uuid
+  bookingId String @unique @db.Uuid @map("booking_id")
+  authorId String @db.Uuid @map("author_id")
+  rating Int
+  body String?
+  status String
+  @@map("review")
+}
+
+model IdempotencyRecord {
+  id String @id @db.Uuid
+  actorKey String @map("actor_key")
+  operation String
+  idemKey String @map("idem_key")
+  payloadHash String @map("payload_hash")
+  result Json? @db.JsonB
+  @@unique([actorKey, operation, idemKey])
+  @@map("idempotency_record")
+}

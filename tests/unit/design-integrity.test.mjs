@@ -1,0 +1,8 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+const read=(path)=>readFileSync(new URL('../../'+path,import.meta.url),'utf8');
+test('design use case and acceptance coverage',()=>{const flow=[...read('docs/05-USER-FLOWS.md').matchAll(/^\| UC(\d\d) /gm)].map(x=>x[1]);const ac=[...read('docs/11-ACCEPTANCE-CRITERIA.md').matchAll(/^\| AC(\d\d) /gm)].map(x=>x[1]);assert.equal(flow.length,25);assert.deepEqual(flow,ac)});
+test('OpenAPI 61 operations and all 25 use cases traced',()=>{const api=JSON.parse(read('docs/design/openapi.json'));const ops=Object.values(api.paths).flatMap(p=>Object.values(p));assert.equal(ops.length,61);assert.equal(new Set(ops.map(o=>o.operationId)).size,61);assert.equal(new Set(ops.flatMap(o=>o['x-use-cases'])).size,25)});
+test('foundation subset is only five named tables; no legacy mounts',()=>{const migration=read('apps/api/prisma/migrations/202612190001_foundation/migration.sql');const tables=[...migration.matchAll(/CREATE TABLE (\w+)/g)].map(x=>x[1]);assert.deepEqual(tables,['account','verified_contact','session','role_grant','audit_event']);const compose=read('infra/compose.yaml');assert.match(compose,/bonbon_pg17/);assert.match(compose,/127\.0\.0\.1:55432:5432/);assert.doesNotMatch(compose,/app\.db|ShowroomXe/i)});
+test('target SQL overlap exclusion explicitly half-open and unreleased',()=>{const sql=read('docs/design/schema.sql');assert.match(sql,/EXCLUDE USING gist \(vehicle_id WITH =, daterange\(start_date,end_date,'\[\)'\) WITH &&\) WHERE \(released_at IS NULL\)/);assert.equal([...sql.matchAll(/CREATE TABLE (\w+)/g)].length,41)});

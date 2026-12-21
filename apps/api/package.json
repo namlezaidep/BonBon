@@ -1,0 +1,40 @@
+{
+  "name": "@bonbon/api",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "tsc -p tsconfig.json && node dist/main.js",
+    "build": "tsc -p tsconfig.json",
+    "test:auth:unit": "npm run build && node --test test/auth.unit.cjs",
+    "test:integration": "npm run build && node --test test/*.test.cjs"
+  },
+  "dependencies": {
+    "@bonbon/shared": "0.1.0",
+    "@nestjs/common": "^11.0.0",
+    "@nestjs/core": "^11.0.0",
+    "@nestjs/platform-express": "^11.0.0",
+    "@nestjs/config": "^4.0.0",
+    "@nestjs/jwt": "^11.0.0",
+    "@nestjs/swagger": "^11.0.0",
+    "@nestjs/throttler": "^6.0.0",
+    "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1",
+    "argon2": "^0.44.0",
+    "class-transformer": "^0.5.1",
+    "class-validator": "^0.14.0",
+    "helmet": "^8.0.0",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.0",
+    "dotenv": "^16.4.0"
+  },
+  "devDependencies": {
+    "prisma": "7.10.1",
+    "@nestjs/testing": "^11.0.0",
+    "supertest": "^7.0.0",
+    "@types/supertest": "^6.0.0",
+    "@types/express": "^5.0.0",
+    "@types/node": "^22.0.0",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.0"
+  }
+}
