@@ -18,6 +18,25 @@ model Account {
   auditEvents AuditEvent[]
   documentReviews IdentityDocumentReview[] @relation("Applicant")
   reviewsMade IdentityDocumentReview[] @relation("Reviewer")
+  providersOwned Provider[] @relation("ProviderOwner")
+  c2cHost C2CHost?
+  hostVerificationsReviewed HostVerification[] @relation("HostReviewer")
+  hostDocsUploaded HostVerificationDocument[] @relation("HostDocUploader")
+  hostHistoryActions HostVerificationHistory[] @relation("HostHistoryActor")
+  businessesCreated Business[] @relation("BusinessCreator")
+  businessVerificationsReviewed BusinessVerification[] @relation("BusinessReviewer")
+  businessDocsUploaded BusinessVerificationDocument[] @relation("BusinessDocUploader")
+  businessHistoryActions BusinessVerificationHistory[] @relation("BusinessHistoryActor")
+  branchesManaged BusinessBranch[] @relation("BranchManager")
+  branchesDeactivated BusinessBranch[] @relation("BranchDeactivator")
+  businessEmployments BusinessEmployee[] @relation("EmployeeAccount")
+  branchAssignmentsGranted BranchEmployeeAssignment[] @relation("AssignmentGrantor")
+  employeeRoleHistoryActions EmployeeRoleHistory[] @relation("EmployeeHistoryActor")
+  invitationsSent BusinessInvitation[] @relation("Inviter")
+  invitationsReceived BusinessInvitation[] @relation("Invitee")
+  ownershipEvidenceSubmitted VehicleOwnershipEvidence[] @relation("OwnershipSubmitter")
+  ownershipEvidenceReviewed VehicleOwnershipEvidence[] @relation("OwnershipReviewer")
+  branchTransfersPerformed BranchTransferHistory[] @relation("TransferPerformer")
   @@map("account")
 }
 model VerifiedContact {
@@ -103,4 +122,369 @@ model AuditEvent {
   actor Account? @relation(fields:[actorId],references:[id],onDelete:Restrict,onUpdate:Restrict)
   @@index([resourceType, resourceId, at],map:"audit_resource_idx")
   @@map("audit_event")
+}
+
+model Provider {
+  id String @id @db.Uuid
+  type String
+  ownerAccountId String @map("owner_account_id") @db.Uuid
+  status String
+  version Int @default(1)
+  createdAt DateTime @default(now()) @db.Timestamptz(6) @map("created_at")
+  updatedAt DateTime @updatedAt @db.Timestamptz(6) @map("updated_at")
+  ownerAccount Account @relation("ProviderOwner",fields:[ownerAccountId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  c2cHost C2CHost?
+  business Business?
+  ownershipEvidences VehicleOwnershipEvidence[]
+  operatorRelationships VehicleOperatorRelationship[]
+  @@unique([id, type])
+  @@index([ownerAccountId, type],map:"provider_owner_type_idx")
+  @@map("provider")
+}
+
+model C2CHost {
+  id String @id @db.Uuid
+  providerId String @unique @map("provider_id") @db.Uuid
+  providerType String @default("C2C") @map("provider_type")
+  accountId String @unique @map("account_id") @db.Uuid
+  legalFullName String @map("legal_full_name")
+  bio String?
+  city String?
+  registrationStatus String @map("registration_status")
+  verificationStatus String @map("verification_status")
+  submittedAt DateTime? @db.Timestamptz(6) @map("submitted_at")
+  verifiedAt DateTime? @db.Timestamptz(6) @map("verified_at")
+  version Int @default(1)
+  createdAt DateTime @default(now()) @db.Timestamptz(6) @map("created_at")
+  updatedAt DateTime @updatedAt @db.Timestamptz(6) @map("updated_at")
+  provider Provider @relation(fields:[providerId, providerType],references:[id, type],onDelete:Restrict,onUpdate:Restrict)
+  account Account @relation(fields:[accountId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  verifications HostVerification[]
+  @@unique([providerId, providerType])
+  @@index([registrationStatus, verificationStatus],map:"c2c_host_status_idx")
+  @@map("c2c_host")
+}
+
+model HostVerification {
+  id String @id @db.Uuid
+  hostId String @map("host_id") @db.Uuid
+  version Int
+  status String
+  applicantNote String? @map("applicant_note")
+  reviewerId String? @map("reviewer_id") @db.Uuid
+  decisionReason String? @map("decision_reason")
+  submittedAt DateTime? @db.Timestamptz(6) @map("submitted_at")
+  decidedAt DateTime? @db.Timestamptz(6) @map("decided_at")
+  expiresAt DateTime? @db.Timestamptz(6) @map("expires_at")
+  createdAt DateTime @default(now()) @db.Timestamptz(6) @map("created_at")
+  updatedAt DateTime @updatedAt @db.Timestamptz(6) @map("updated_at")
+  host C2CHost @relation(fields:[hostId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  reviewer Account? @relation("HostReviewer",fields:[reviewerId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  documents HostVerificationDocument[]
+  history HostVerificationHistory[]
+  @@unique([hostId, version])
+  @@index([status, submittedAt],map:"host_verification_queue_idx")
+  @@map("host_verification")
+}
+
+model HostVerificationDocument {
+  id String @id @db.Uuid
+  verificationId String @map("verification_id") @db.Uuid
+  kind String
+  displayLabel String @map("display_label")
+  storageKey String @unique @map("storage_key")
+  sha256 String
+  mimeType String @map("mime_type")
+  sizeBytes Int @map("size_bytes")
+  uploadedBy String @map("uploaded_by") @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(6) @map("created_at")
+  verification HostVerification @relation(fields:[verificationId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  uploader Account @relation("HostDocUploader",fields:[uploadedBy],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  @@index([verificationId, kind],map:"host_verif_doc_idx")
+  @@map("host_verification_document")
+}
+
+model HostVerificationHistory {
+  id String @id @db.Uuid
+  verificationId String @map("verification_id") @db.Uuid
+  actorId String @map("actor_id") @db.Uuid
+  fromStatus String? @map("from_status")
+  toStatus String @map("to_status")
+  reason String?
+  at DateTime @default(now()) @db.Timestamptz(6)
+  verification HostVerification @relation(fields:[verificationId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  actor Account @relation("HostHistoryActor",fields:[actorId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  @@index([verificationId, at],map:"host_verif_history_idx")
+  @@map("host_verification_history")
+}
+
+model Business {
+  id String @id @db.Uuid
+  providerId String @unique @map("provider_id") @db.Uuid
+  providerType String @default("B2C") @map("provider_type")
+  createdByAccountId String @map("created_by_account_id") @db.Uuid
+  legalName String @map("legal_name")
+  taxCode String @unique @map("tax_code")
+  registeredAddress String @map("registered_address")
+  representativeName String @map("representative_name")
+  contactEmail String? @map("contact_email")
+  contactPhone String? @map("contact_phone")
+  registrationStatus String @map("registration_status")
+  verificationStatus String @map("verification_status")
+  submittedAt DateTime? @db.Timestamptz(6) @map("submitted_at")
+  verifiedAt DateTime? @db.Timestamptz(6) @map("verified_at")
+  version Int @default(1)
+  createdAt DateTime @default(now()) @db.Timestamptz(6) @map("created_at")
+  updatedAt DateTime @updatedAt @db.Timestamptz(6) @map("updated_at")
+  provider Provider @relation(fields:[providerId, providerType],references:[id, type],onDelete:Restrict,onUpdate:Restrict)
+  createdByAccount Account @relation("BusinessCreator",fields:[createdByAccountId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  verifications BusinessVerification[]
+  branches BusinessBranch[]
+  employees BusinessEmployee[]
+  invitations BusinessInvitation[]
+  roleHistory EmployeeRoleHistory[]
+  branchTransfers BranchTransferHistory[]
+  @@unique([providerId, providerType])
+  @@index([registrationStatus, verificationStatus],map:"business_status_idx")
+  @@map("business")
+}
+
+model BusinessVerification {
+  id String @id @db.Uuid
+  businessId String @map("business_id") @db.Uuid
+  version Int
+  status String
+  applicantNote String? @map("applicant_note")
+  reviewerId String? @map("reviewer_id") @db.Uuid
+  decisionReason String? @map("decision_reason")
+  submittedAt DateTime? @db.Timestamptz(6) @map("submitted_at")
+  decidedAt DateTime? @db.Timestamptz(6) @map("decided_at")
+  expiresAt DateTime? @db.Timestamptz(6) @map("expires_at")
+  createdAt DateTime @default(now()) @db.Timestamptz(6) @map("created_at")
+  updatedAt DateTime @updatedAt @db.Timestamptz(6) @map("updated_at")
+  business Business @relation(fields:[businessId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  reviewer Account? @relation("BusinessReviewer",fields:[reviewerId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  documents BusinessVerificationDocument[]
+  history BusinessVerificationHistory[]
+  @@unique([businessId, version])
+  @@index([status, submittedAt],map:"business_verification_queue_idx")
+  @@map("business_verification")
+}
+
+model BusinessVerificationDocument {
+  id String @id @db.Uuid
+  verificationId String @map("verification_id") @db.Uuid
+  kind String
+  displayLabel String @map("display_label")
+  storageKey String @unique @map("storage_key")
+  sha256 String
+  mimeType String @map("mime_type")
+  sizeBytes Int @map("size_bytes")
+  uploadedBy String @map("uploaded_by") @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(6) @map("created_at")
+  verification BusinessVerification @relation(fields:[verificationId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  uploader Account @relation("BusinessDocUploader",fields:[uploadedBy],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  @@index([verificationId, kind],map:"business_verif_doc_idx")
+  @@map("business_verification_document")
+}
+
+model BusinessVerificationHistory {
+  id String @id @db.Uuid
+  verificationId String @map("verification_id") @db.Uuid
+  actorId String @map("actor_id") @db.Uuid
+  fromStatus String? @map("from_status")
+  toStatus String @map("to_status")
+  reason String?
+  at DateTime @default(now()) @db.Timestamptz(6)
+  verification BusinessVerification @relation(fields:[verificationId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  actor Account @relation("BusinessHistoryActor",fields:[actorId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  @@index([verificationId, at],map:"business_verif_history_idx")
+  @@map("business_verification_history")
+}
+
+model BusinessBranch {
+  id String @id @db.Uuid
+  businessId String @map("business_id") @db.Uuid
+  code String
+  name String
+  address String
+  phone String?
+  managerAccountId String? @map("manager_account_id") @db.Uuid
+  status String @default("ACTIVE")
+  deactivatedAt DateTime? @db.Timestamptz(6) @map("deactivated_at")
+  deactivatedBy String? @db.Uuid @map("deactivated_by")
+  deactivationReason String? @map("deactivation_reason")
+  version Int @default(1)
+  createdAt DateTime @default(now()) @db.Timestamptz(6) @map("created_at")
+  updatedAt DateTime @updatedAt @db.Timestamptz(6) @map("updated_at")
+  business Business @relation(fields:[businessId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  manager Account? @relation("BranchManager",fields:[managerAccountId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  deactivator Account? @relation("BranchDeactivator",fields:[deactivatedBy],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  assignments BranchEmployeeAssignment[]
+  roleHistory EmployeeRoleHistory[]
+  operatorRelationships VehicleOperatorRelationship[]
+  transfersOut BranchTransferHistory[] @relation("TransferFromBranch")
+  transfersIn BranchTransferHistory[] @relation("TransferToBranch")
+  @@unique([businessId, code])
+  @@unique([businessId, id])
+  @@index([businessId, status],map:"business_branch_status_idx")
+  @@map("business_branch")
+}
+
+model BusinessEmployee {
+  id String @id @db.Uuid
+  businessId String @map("business_id") @db.Uuid
+  accountId String @map("account_id") @db.Uuid
+  status String @default("ACTIVE")
+  isOwner Boolean @default(false) @map("is_owner")
+  joinedAt DateTime @default(now()) @db.Timestamptz(6) @map("joined_at")
+  suspendedAt DateTime? @db.Timestamptz(6) @map("suspended_at")
+  revokedAt DateTime? @db.Timestamptz(6) @map("revoked_at")
+  updatedAt DateTime @updatedAt @db.Timestamptz(6) @map("updated_at")
+  business Business @relation(fields:[businessId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  account Account @relation("EmployeeAccount",fields:[accountId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  assignments BranchEmployeeAssignment[]
+  roleHistory EmployeeRoleHistory[]
+  @@unique([businessId, accountId])
+  @@unique([businessId, id])
+  @@index([accountId, status],map:"business_employee_account_idx")
+  @@map("business_employee")
+}
+
+model BranchEmployeeAssignment {
+  id String @id @db.Uuid
+  businessId String @map("business_id") @db.Uuid
+  employeeId String @map("employee_id") @db.Uuid
+  branchId String @map("branch_id") @db.Uuid
+  position String
+  status String @default("ACTIVE")
+  grantedBy String? @map("granted_by") @db.Uuid
+  effectiveAt DateTime @default(now()) @db.Timestamptz(6) @map("effective_at")
+  expiresAt DateTime? @db.Timestamptz(6) @map("expires_at")
+  revokedAt DateTime? @db.Timestamptz(6) @map("revoked_at")
+  createdAt DateTime @default(now()) @db.Timestamptz(6) @map("created_at")
+  updatedAt DateTime @updatedAt @db.Timestamptz(6) @map("updated_at")
+  employee BusinessEmployee @relation(fields:[businessId, employeeId],references:[businessId, id],onDelete:Restrict,onUpdate:Restrict)
+  branch BusinessBranch @relation(fields:[businessId, branchId],references:[businessId, id],onDelete:Restrict,onUpdate:Restrict)
+  grantor Account? @relation("AssignmentGrantor",fields:[grantedBy],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  @@index([businessId, branchId, status],map:"branch_assignment_lookup_idx")
+  @@index([employeeId, status],map:"branch_assignment_employee_idx")
+  @@map("branch_employee_assignment")
+}
+
+model EmployeeRoleHistory {
+  id String @id @db.Uuid
+  businessId String @map("business_id") @db.Uuid
+  employeeId String? @map("employee_id") @db.Uuid
+  branchId String? @map("branch_id") @db.Uuid
+  actorId String @map("actor_id") @db.Uuid
+  action String
+  previousPosition String? @map("previous_position")
+  newPosition String? @map("new_position")
+  reason String?
+  at DateTime @default(now()) @db.Timestamptz(6)
+  business Business @relation(fields:[businessId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  employee BusinessEmployee? @relation(fields:[employeeId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  branch BusinessBranch? @relation(fields:[branchId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  actor Account @relation("EmployeeHistoryActor",fields:[actorId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  @@index([businessId, at],map:"employee_role_history_biz_idx")
+  @@index([employeeId, at],map:"employee_role_history_emp_idx")
+  @@map("employee_role_history")
+}
+
+model BusinessInvitation {
+  id String @id @db.Uuid
+  businessId String @map("business_id") @db.Uuid
+  inviteeContactKind String @map("invitee_contact_kind")
+  inviteeContactNormalized String @map("invitee_contact_normalized")
+  inviteeAccountId String? @map("invitee_account_id") @db.Uuid
+  invitedBy String @map("invited_by") @db.Uuid
+  tokenHash String @unique @map("token_hash")
+  proposedAssignments Json @db.JsonB @map("proposed_assignments")
+  status String @default("PENDING")
+  expiresAt DateTime @db.Timestamptz(6) @map("expires_at")
+  respondedAt DateTime? @db.Timestamptz(6) @map("responded_at")
+  createdAt DateTime @default(now()) @db.Timestamptz(6) @map("created_at")
+  updatedAt DateTime @updatedAt @db.Timestamptz(6) @map("updated_at")
+  business Business @relation(fields:[businessId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  inviteeAccount Account? @relation("Invitee",fields:[inviteeAccountId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  inviter Account @relation("Inviter",fields:[invitedBy],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  @@index([inviteeContactKind, inviteeContactNormalized, status],map:"business_invitation_contact_idx")
+  @@index([businessId, status],map:"business_invitation_biz_idx")
+  @@map("business_invitation")
+}
+
+model VehicleOwnershipEvidence {
+  id String @id @db.Uuid
+  providerId String @map("provider_id") @db.Uuid
+  vehicleRefId String? @map("vehicle_ref_id") @db.Uuid
+  normalizedVin String? @map("normalized_vin")
+  normalizedEngineNo String? @map("normalized_engine_no")
+  normalizedPlate String? @map("normalized_plate")
+  legalOwnerName String @map("legal_owner_name")
+  operatorType String @map("operator_type")
+  relationType String @map("relation_type")
+  documentKind String @map("document_kind")
+  storageKey String @unique @map("storage_key")
+  sha256 String
+  mimeType String @map("mime_type")
+  sizeBytes Int @map("size_bytes")
+  validFrom DateTime? @db.Timestamptz(6) @map("valid_from")
+  validUntil DateTime? @db.Timestamptz(6) @map("valid_until")
+  verificationStatus String @map("verification_status")
+  reviewerId String? @map("reviewer_id") @db.Uuid
+  decisionReason String? @map("decision_reason")
+  decidedAt DateTime? @db.Timestamptz(6) @map("decided_at")
+  submittedBy String @map("submitted_by") @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(6) @map("created_at")
+  updatedAt DateTime @updatedAt @db.Timestamptz(6) @map("updated_at")
+  provider Provider @relation(fields:[providerId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  reviewer Account? @relation("OwnershipReviewer",fields:[reviewerId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  submitter Account @relation("OwnershipSubmitter",fields:[submittedBy],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  operatorRelationships VehicleOperatorRelationship[]
+  @@index([providerId, verificationStatus],map:"ownership_evidence_provider_idx")
+  @@index([normalizedVin],map:"ownership_evidence_vin_idx")
+  @@index([normalizedPlate],map:"ownership_evidence_plate_idx")
+  @@map("vehicle_ownership_evidence")
+}
+
+model VehicleOperatorRelationship {
+  id String @id @db.Uuid
+  providerId String @map("provider_id") @db.Uuid
+  businessBranchId String? @map("business_branch_id") @db.Uuid
+  vehicleRefId String? @map("vehicle_ref_id") @db.Uuid
+  normalizedVin String? @map("normalized_vin")
+  normalizedEngineNo String? @map("normalized_engine_no")
+  normalizedPlate String? @map("normalized_plate")
+  relationType String @map("relation_type")
+  evidenceId String @map("evidence_id") @db.Uuid
+  status String
+  effectiveAt DateTime @default(now()) @db.Timestamptz(6) @map("effective_at")
+  endedAt DateTime? @db.Timestamptz(6) @map("ended_at")
+  createdAt DateTime @default(now()) @db.Timestamptz(6) @map("created_at")
+  updatedAt DateTime @updatedAt @db.Timestamptz(6) @map("updated_at")
+  provider Provider @relation(fields:[providerId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  branch BusinessBranch? @relation(fields:[businessBranchId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  evidence VehicleOwnershipEvidence @relation(fields:[evidenceId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  @@index([providerId, status],map:"operator_rel_provider_idx")
+  @@index([normalizedVin],map:"operator_rel_vin_idx")
+  @@map("vehicle_operator_relationship")
+}
+
+model BranchTransferHistory {
+  id String @id @db.Uuid
+  businessId String @map("business_id") @db.Uuid
+  vehicleRefId String @map("vehicle_ref_id") @db.Uuid
+  fromBranchId String @map("from_branch_id") @db.Uuid
+  toBranchId String @map("to_branch_id") @db.Uuid
+  performedBy String @map("performed_by") @db.Uuid
+  reason String
+  transferredAt DateTime @default(now()) @db.Timestamptz(6) @map("transferred_at")
+  business Business @relation(fields:[businessId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  fromBranch BusinessBranch @relation("TransferFromBranch",fields:[businessId, fromBranchId],references:[businessId, id],onDelete:Restrict,onUpdate:Restrict)
+  toBranch BusinessBranch @relation("TransferToBranch",fields:[businessId, toBranchId],references:[businessId, id],onDelete:Restrict,onUpdate:Restrict)
+  performer Account @relation("TransferPerformer",fields:[performedBy],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  @@index([businessId, vehicleRefId, transferredAt],map:"branch_transfer_vehicle_idx")
+  @@index([businessId, transferredAt],map:"branch_transfer_biz_idx")
+  @@map("branch_transfer_history")
 }

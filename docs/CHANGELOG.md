@@ -1,5 +1,16 @@
 # Changelog BonBon
 
+## 21/12/2026 · Master Prompt 04
+
+| Khu vực | Thay đổi |
+|---|---|
+| Shared | Bổ sung 5 chức danh cố định B2C (B1.9), ma trận năng lực `BUSINESS_POSITION_CAPABILITIES` (B1.11–B1.13), state machine xác minh, chuẩn hóa tax code/branch code/VIN/engine/plate và `assessVehicleIdentityMatch` (B1.18). |
+| Database | Thêm migration `202612210002_provider_management` gồm 17 bảng, composite FK, partial unique index, trigger append-only và trigger chặn tự xét duyệt (`host_verif_no_self_review`, `business_verif_no_self_review`). |
+| API | Thêm `ProvidersModule` (`host`, `business`, `branch`, `employee`, `ownership` + `BranchTransferContractService`), Swagger v0.3.0, giữ nguyên `AuthModule`. |
+| Web | Thêm BFF proxy `/api/providers/[...path]` và 4 trang tiếng Việt: `/host`, `/doanh-nghiep`, `/doanh-nghiep/[businessId]`, `/staff/xet-duyet`. |
+| Kiểm thử | Thêm `tests/unit/provider-management.test.mjs`, `apps/api/test/provider.test.cjs`, `tests/e2e/provider.spec.ts`. |
+| Tài liệu | Thêm 10 tài liệu tại `docs/phase-3/provider-management/`, cập nhật ERD, CHANGELOG và tiến độ Phase 3. |
+
 ## 21/12/2026 · Master Prompt 03
 
 | Khu vực | Thay đổi |

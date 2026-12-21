@@ -105,7 +105,12 @@ export function AccountSession({admin=false}:{admin?:boolean}) {
       <button className="account-primary" disabled={pending}>Đổi mật khẩu</button>
      </form>
     </details>
-    {profile.roles.includes('ADMIN')&&<Link href="/quan-tri">Kiểm tra quyền quản trị</Link>}
+    <div className="account-links">
+      <Link href="/host">Quản lý C2C Host</Link>
+      <Link href="/doanh-nghiep">Doanh nghiệp B2C</Link>
+      {profile.roles.includes('STAFF')&&<Link href="/staff/xet-duyet">Xét duyệt hồ sơ nhà cung cấp</Link>}
+      {profile.roles.includes('ADMIN')&&<Link href="/quan-tri">Kiểm tra quyền quản trị</Link>}
+    </div>
    </>}
   </section>
  </main>;

@@ -51,3 +51,12 @@ erDiagram
 
 Approval transaction inserts reservation and immutable approval_marker (do not UPDATE marker); actual marker xmin to pg_xact_commit_timestamp with config enabled, persist proof immediately; PENDING timestamp blocks checkout/expiry, fail-closed case if absent. Postgres may discard old transaction metadata, prove recovery and age bound AP09. Repository transaction locks vehicle row then booking(s) in stable UUID order, or use documented serializable retries; lock payment obligations ordered; unique constraints last defense. Exclusion partial WHERE released_at IS NULL; update release at expiry/return/cancel commit; amendment extras not overlapping old reservation then release old/extras and replace final interval in same transaction. Catch SQLSTATE 23P01 → 409, 23505 → conflict/idempotent lookup.
 Data strategy: staging separate read-only legacy extraction, mapping with old ID/source/hash, account reset/KYC re-verification, candidate 13 cars only after physical rights review; 7 sold and 71 sale records archive; 31 rental with 28 missing snapshots quarantine, 3 pending payments/cases reconcile without inventing money; preserve uploads/checksum and private docs rights. Dry run counts, duplicate/orphan report, rollback restore, owner finance acceptance. No production import or destructive cleanup.
+
+## Cập nhật Phase 3 — Migration `202612210002_provider_management` (Prompt 04)
+
+Đã triển khai thực tế trên PostgreSQL cục bộ (`bonbon_dev` và `bonbon_test`) 17 bảng cho module Quản lý nhà cung cấp (chi tiết tại [DATABASE-CHANGES.md](phase-3/provider-management/DATABASE-CHANGES.md)):
+- Neo nhà cung cấp: `provider`
+- C2C Host: `c2c_host`, `host_verification`, `host_verification_document`, `host_verification_history`
+- B2C Business: `business`, `business_verification`, `business_verification_document`, `business_verification_history`
+- Chi nhánh & Nhân sự: `business_branch`, `business_employee`, `branch_employee_assignment`, `employee_role_history`, `business_invitation`
+- Nền tảng sở hữu & điều chuyển (chưa tạo bảng `vehicle`): `vehicle_ownership_evidence`, `vehicle_operator_relationship`, `branch_transfer_history`

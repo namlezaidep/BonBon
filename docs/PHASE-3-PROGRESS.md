@@ -1,5 +1,13 @@
 # Tiến độ Phase 3 BonBon
 
+## Master Prompt 04
+
+**Hoàn thành module Quản lý Nhà cung cấp (C2C Host + B2C Business + Branch + Employee + Ownership/Transfer Foundation)** trên môi trường local synthetic với PostgreSQL 17. Xem đầy đủ tài liệu tại [docs/phase-3/provider-management/](phase-3/provider-management/IMPLEMENTATION-REPORT.md).
+
+- C2C Host: đăng ký trên tài khoản hiện có, xác minh có phiên bản (B1.5), đính kèm metadata tài liệu, chống tự duyệt (API + DB trigger), hàng đợi xét duyệt `STAFF`.
+- B2C Business: đăng ký, cổng xác minh trước khi vận hành, quản lý chi nhánh (soft deactivate, B1.10), quản lý nhân viên & lời mời bảo mật (token SHA-256), phân quyền theo ngữ cảnh 5 chức danh cố định (B1.9, B1.11, B1.12), bảo vệ `OWNER` cuối cùng, thu hồi tức thời.
+- Nền tảng B1.13/B1.14/B1.15/B1.18: bằng chứng quyền sở hữu/khai thác, liên kết đơn vị vận hành duy nhất theo VIN/vehicle_ref, và hợp đồng chuyển xe `BranchTransferContractService` sẵn sàng cho Prompt 05 (Vehicle Management).
+
 ## Master Prompt 03
 
 **Hoàn thành phạm vi module xác thực local với provider giả lập.** Lần chạy cuối có 54 test pass, build thành công và migration đã chạy trên hai database BonBon. Việc xác minh Docker runtime của Foundation vẫn mở.

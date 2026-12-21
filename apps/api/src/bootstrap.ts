@@ -28,7 +28,7 @@ export function configureApp(app:INestApplication,webOrigin:string){
  app.useGlobalPipes(new ValidationPipe({whitelist:true,forbidNonWhitelisted:true,transform:true}));
  app.useGlobalFilters(new SanitizedErrorFilter());
  const doc=SwaggerModule.createDocument(app,new DocumentBuilder()
-  .setTitle('BonBon — synthetic identity API').setVersion('0.2.0').addBearerAuth().build(),
+  .setTitle('BonBon — synthetic identity & provider API').setVersion('0.3.0').addBearerAuth().build(),
   {extraModels:[HttpErrorDto]});
  SwaggerModule.setup('docs',app,doc);
 }
