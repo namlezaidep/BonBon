@@ -11,5 +11,6 @@ import {RolesModule} from './roles/roles.module';
 import {AuditModule} from './audit/audit.module';
 import {HealthModule} from './health/health.module';
 import {ProvidersModule} from './providers/providers.module';
-@Module({imports:[ConfigModule.forRoot({isGlobal:true,envFilePath:resolve(__dirname,'../../../.env'),validate:validateEnv}),ThrottlerModule.forRoot([{ttl:60000,limit:60}]),PrismaModule,AuthModule,UsersModule,RolesModule,AuditModule,HealthModule,ProvidersModule],providers:[{provide:APP_GUARD,useClass:ThrottlerGuard}]})
+import {VehiclesModule} from './vehicles/vehicles.module';
+@Module({imports:[ConfigModule.forRoot({isGlobal:true,envFilePath:resolve(__dirname,'../../../.env'),validate:validateEnv}),ThrottlerModule.forRoot([{ttl:60000,limit:60}]),PrismaModule,AuthModule,UsersModule,RolesModule,AuditModule,HealthModule,ProvidersModule,VehiclesModule],providers:[{provide:APP_GUARD,useClass:ThrottlerGuard}]})
 export class AppModule {}

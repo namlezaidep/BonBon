@@ -17,12 +17,12 @@ export function allowedMutation(request:NextRequest) {
   raw===origin&&host===request.headers.get('host')&&protocol===request.nextUrl.protocol;
 }
 
-export async function identityApi(path:string,method:'GET'|'POST'|'PATCH',payload?:string,accessToken?:string) {
+export async function identityApi(path:string,method:'GET'|'POST'|'PATCH'|'DELETE',payload?:string|ArrayBuffer,accessToken?:string,contentType='application/json') {
  const origin=new URL(process.env.BONBON_API_ORIGIN||'http://127.0.0.1:4100');
  if(!loopback.has(origin.hostname)||!['http:','https:'].includes(origin.protocol)||
     origin.username||origin.password||origin.pathname!=='/'||origin.search||origin.hash) throw Error('Invalid local API origin');
  const headers=new Headers();
- if(payload!==undefined) headers.set('Content-Type','application/json');
+ if(payload!==undefined) headers.set('Content-Type',contentType);
  if(accessToken) headers.set('Authorization','Bearer '+accessToken);
  return fetch(new URL('/api/v1/'+path,origin),{
   method,headers,body:payload,cache:'no-store',redirect:'error',signal:AbortSignal.timeout(5000),

@@ -2,6 +2,7 @@
 
 import {useCallback, useEffect, useState, type FormEvent} from 'react';
 import {useRouter} from 'next/navigation';
+import Link from 'next/link';
 import {
   HOST_DOC_LABELS,
   mapApiError,
@@ -250,9 +251,12 @@ export function HostPortal() {
           </p>
         </div>
         {host && (
-          <span className={statusBadgeClass(host.verificationStatus)}>
-            {STATUS_LABELS[host.verificationStatus] ?? host.verificationStatus}
-          </span>
+          <div className="flex flex-wrap items-center gap-3">
+            <span className={statusBadgeClass(host.verificationStatus)}>
+              {STATUS_LABELS[host.verificationStatus] ?? host.verificationStatus}
+            </span>
+            <Link className="font-semibold text-emerald-800 underline" href={'/xe/nha-cung-cap/' + host.providerId}>Quản lý xe</Link>
+          </div>
         )}
       </div>
 

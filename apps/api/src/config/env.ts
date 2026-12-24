@@ -13,7 +13,9 @@ export function validateEnv(input:Record<string,unknown>) {
  if(inboxKey&&(!/^[a-f0-9]{64}$/.test(inboxKey)||inboxKey===input.JWT_SECRET)) throw new Error('Invalid mock inbox key');
  const accessTtl=boundedSeconds(input.AUTH_ACCESS_TTL_SECONDS,600,30,900);
  const refreshIdle=boundedSeconds(input.AUTH_REFRESH_IDLE_SECONDS,86400,60,604800);
- return {...input,API_PORT:port,WEB_ORIGIN:origin,AUTH_ACCESS_TTL_SECONDS:accessTtl,AUTH_REFRESH_IDLE_SECONDS:refreshIdle};
+ const maxPhotos=Number(input.VEHICLE_MAX_PHOTOS||12);
+ if(!Number.isInteger(maxPhotos)||maxPhotos<1||maxPhotos>40) throw new Error('Invalid VEHICLE_MAX_PHOTOS');
+ return {...input,API_PORT:port,WEB_ORIGIN:origin,AUTH_ACCESS_TTL_SECONDS:accessTtl,AUTH_REFRESH_IDLE_SECONDS:refreshIdle,VEHICLE_MAX_PHOTOS:maxPhotos};
 }
 
 function boundedSeconds(raw:unknown,fallback:number,min:number,max:number) {

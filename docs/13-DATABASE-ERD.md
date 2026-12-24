@@ -60,3 +60,17 @@ Data strategy: staging separate read-only legacy extraction, mapping with old ID
 - B2C Business: `business`, `business_verification`, `business_verification_document`, `business_verification_history`
 - Chi nhánh & Nhân sự: `business_branch`, `business_employee`, `branch_employee_assignment`, `employee_role_history`, `business_invitation`
 - Nền tảng sở hữu & điều chuyển (chưa tạo bảng `vehicle`): `vehicle_ownership_evidence`, `vehicle_operator_relationship`, `branch_transfer_history`
+
+## Cập nhật Phase 3 — Vehicle Management (Prompt 05)
+
+```mermaid
+erDiagram
+    PROVIDER ||--o{ VEHICLE : operates
+    BUSINESS_BRANCH o|--o{ VEHICLE : locates
+    VEHICLE ||--o{ VEHICLE_MEDIA : has
+    VEHICLE_OWNERSHIP_EVIDENCE o|--o| VEHICLE_MEDIA : documents
+    VEHICLE ||--o{ VEHICLE_PRICE : prices
+    VEHICLE ||--o{ VEHICLE_EVENT : records
+```
+
+Migration `202612210003_vehicle_management` dùng unique VIN chuẩn hóa. Biển số và số máy phục vụ đối chiếu. Liên kết đơn vị vận hành và lịch sử chi nhánh Prompt 04 tiếp tục dùng vehicle_ref. Xem [ràng buộc và lịch sử migration](phase-3/vehicle-management/DATABASE-CHANGES.md).

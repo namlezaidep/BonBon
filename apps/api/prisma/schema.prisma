@@ -5,6 +5,10 @@ datasource db {
   provider = "postgresql"
 }
 model Account {
+  vehiclesCreated Vehicle[] @relation("VehicleCreator")
+  vehiclesManaged Vehicle[] @relation("VehicleManager")
+  vehicleEvents VehicleEvent[]
+  vehiclePrices VehiclePrice[]
   id String @id @db.Uuid
   passwordHash String @map("password_hash")
   status String
@@ -125,6 +129,7 @@ model AuditEvent {
 }
 
 model Provider {
+  vehicles Vehicle[]
   id String @id @db.Uuid
   type String
   ownerAccountId String @map("owner_account_id") @db.Uuid
@@ -219,6 +224,8 @@ model HostVerificationHistory {
 }
 
 model Business {
+  vehicles Vehicle[]
+  @@unique([id,providerId],map:"vehicle_business_provider_key")
   id String @id @db.Uuid
   providerId String @unique @map("provider_id") @db.Uuid
   providerType String @default("B2C") @map("provider_type")
@@ -303,6 +310,7 @@ model BusinessVerificationHistory {
 }
 
 model BusinessBranch {
+  vehicles Vehicle[]
   id String @id @db.Uuid
   businessId String @map("business_id") @db.Uuid
   code String
@@ -415,6 +423,7 @@ model BusinessInvitation {
 }
 
 model VehicleOwnershipEvidence {
+  vehicleMedia VehicleMedia?
   id String @id @db.Uuid
   providerId String @map("provider_id") @db.Uuid
   vehicleRefId String? @map("vehicle_ref_id") @db.Uuid
@@ -446,6 +455,86 @@ model VehicleOwnershipEvidence {
   @@index([normalizedVin],map:"ownership_evidence_vin_idx")
   @@index([normalizedPlate],map:"ownership_evidence_plate_idx")
   @@map("vehicle_ownership_evidence")
+}
+
+model Vehicle {
+  id String @id @db.Uuid
+  providerId String @db.Uuid @map("provider_id")
+  providerType String @map("provider_type")
+  businessId String? @db.Uuid @map("business_id")
+  branchId String? @db.Uuid @map("branch_id")
+  createdById String @db.Uuid @map("created_by")
+  managerId String @db.Uuid @map("manager_id")
+  vin String @unique
+  plate String
+  engineNo String? @map("engine_no")
+  details Json
+  reviewStatus String @default("DRAFT") @map("review_status")
+  listingStatus String @default("HIDDEN") @map("listing_status")
+  operationStatus String @default("INACTIVE") @map("operation_status")
+  duplicateFlags String[] @default([]) @map("duplicate_flags")
+  version Int @default(1)
+  createdAt DateTime @default(now()) @db.Timestamptz(6) @map("created_at")
+  updatedAt DateTime @default(now()) @updatedAt @db.Timestamptz(6) @map("updated_at")
+  provider Provider @relation(fields:[providerId,providerType],references:[id,type],onDelete:Restrict,onUpdate:Restrict)
+  business Business? @relation(fields:[businessId,providerId],references:[id,providerId],onDelete:Restrict,onUpdate:Restrict)
+  branch BusinessBranch? @relation(fields:[businessId,branchId],references:[businessId,id],onDelete:Restrict,onUpdate:Restrict)
+  creator Account @relation("VehicleCreator",fields:[createdById],references:[id],onDelete:Restrict)
+  manager Account @relation("VehicleManager",fields:[managerId],references:[id],onDelete:Restrict)
+  media VehicleMedia[]
+  events VehicleEvent[]
+  prices VehiclePrice[]
+  @@index([providerId,branchId])
+  @@index([reviewStatus,createdAt])
+  @@index([plate])
+  @@index([engineNo])
+  @@map("vehicle")
+}
+
+model VehicleMedia {
+  id String @id @db.Uuid
+  vehicleId String @db.Uuid @map("vehicle_id")
+  kind String
+  label String
+  evidenceId String? @db.Uuid @unique @map("evidence_id")
+  content Bytes
+  sha256 String
+  position Int @default(0)
+  isCover Boolean @default(false) @map("is_cover")
+  createdAt DateTime @default(now()) @db.Timestamptz(6) @map("created_at")
+  removedAt DateTime? @db.Timestamptz(6) @map("removed_at")
+  vehicle Vehicle @relation(fields:[vehicleId],references:[id],onDelete:Restrict)
+  evidence VehicleOwnershipEvidence? @relation(fields:[evidenceId],references:[id],onDelete:Restrict)
+  @@index([vehicleId,kind,position])
+  @@map("vehicle_media")
+}
+
+model VehicleEvent {
+  id String @id @db.Uuid
+  vehicleId String @db.Uuid @map("vehicle_id")
+  actorId String @db.Uuid @map("actor_id")
+  version Int
+  action String
+  reason String?
+  snapshot Json
+  createdAt DateTime @default(now()) @db.Timestamptz(6) @map("created_at")
+  vehicle Vehicle @relation(fields:[vehicleId],references:[id],onDelete:Restrict)
+  actor Account @relation(fields:[actorId],references:[id],onDelete:Restrict)
+  @@index([vehicleId,createdAt])
+  @@map("vehicle_event")
+}
+
+model VehiclePrice {
+  id String @id @db.Uuid
+  vehicleId String @db.Uuid @map("vehicle_id")
+  actorId String @db.Uuid @map("actor_id")
+  version Int
+  dailyPrice Decimal @db.Decimal(20,0) @map("daily_price")
+  effectiveAt DateTime @default(now()) @db.Timestamptz(6) @map("effective_at")
+  vehicle Vehicle @relation(fields:[vehicleId],references:[id],onDelete:Restrict)
+  actor Account @relation(fields:[actorId],references:[id],onDelete:Restrict)
+  @@unique([vehicleId,version])
+  @@map("vehicle_price")
 }
 
 model VehicleOperatorRelationship {

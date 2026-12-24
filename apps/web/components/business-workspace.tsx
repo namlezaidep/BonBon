@@ -341,6 +341,7 @@ export function BusinessWorkspace({businessId}: {businessId: string}) {
       <div className="mb-6 flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">{biz.legalName}</h1>
+          <Link className="font-semibold text-emerald-800 underline" href={'/xe/nha-cung-cap/' + biz.providerId}>Quản lý xe</Link>
           <p className="mt-1 text-sm text-slate-600">
             MST: {biz.taxCode} · Người đại diện: {biz.representativeName}
           </p>

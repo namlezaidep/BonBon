@@ -1,5 +1,12 @@
 # Changelog BonBon
 
+## Master Prompt 05
+
+- Danh mục quyết định B1 đủ 65 mã, có nguồn và đánh dấu phần cần khôi phục.
+- Thêm Vehicle Module C2C/B2C, ảnh và tài liệu riêng tư, quy trình STAFF, giá theo phiên bản và listing công khai.
+- Migration `202612210003_vehicle_management` bổ sung ràng buộc VIN, giá bất biến và audit. Chuyển chi nhánh dùng điều kiện kiểm tra nghĩa vụ từ Prompt 07.
+- Thêm Swagger v0.4.0, các trang tiếng Việt và [tài liệu bàn giao](phase-3/vehicle-management/IMPLEMENTATION-REPORT.md).
+
 ## 21/12/2026 · Master Prompt 04
 
 | Khu vực | Thay đổi |

@@ -1,5 +1,9 @@
 # Tiến độ Phase 3 BonBon
 
+## Master Prompt 05
+
+Đăng xe C2C/B2C, duyệt STAFF, ảnh và chứng từ, giá có lịch sử, listing và chống trùng VIN đã được triển khai. Adapter điều chuyển mặc định trả UNKNOWN cho đến khi Prompt 07 xác minh cam kết. Xem [bàn giao Vehicle Module](phase-3/vehicle-management/IMPLEMENTATION-REPORT.md).
+
 ## Master Prompt 04
 
 **Hoàn thành module Quản lý Nhà cung cấp (C2C Host + B2C Business + Branch + Employee + Ownership/Transfer Foundation)** trên môi trường local synthetic với PostgreSQL 17. Xem đầy đủ tài liệu tại [docs/phase-3/provider-management/](phase-3/provider-management/IMPLEMENTATION-REPORT.md).

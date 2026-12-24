@@ -1,11 +1,12 @@
 import {expect, test, type APIRequestContext, type Page} from '@playwright/test';
-import {randomUUID} from 'node:crypto';
+import {randomBytes, randomUUID} from 'node:crypto';
 import {existsSync} from 'node:fs';
 import {resolve} from 'node:path';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const {PrismaClient} = require('@prisma/client');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const {PrismaPg} = require('@prisma/adapter-pg');
+const sharp = require('sharp');
 
 const password = 'Synthetic provider e2e 7741';
 
@@ -63,12 +64,28 @@ async function signOutBrowser(page: Page) {
   await expect(page).toHaveURL(/\/dang-nhap$/);
 }
 
+async function createVehicleBrowser(page: Page, name: string, plate: string) {
+  await page.getByRole('button',{name:'Đăng xe mới'}).click();
+  for (const [label,value] of Object.entries({
+    'VIN hoặc số khung':'SYN'+randomBytes(7).toString('hex'),
+    'Giá thuê mỗi ngày (VND)':'450000','Hãng xe':name,'Dòng xe':'Xe mẫu','Năm sản xuất':'2024',
+    'Biển số':plate,'Màu xe':'Xanh','Số chỗ':'5','Loại xe':'Sedan',
+    'Nhiên liệu':'Điện','Hộp số':'Tự động','Điểm nhận xe':'Điểm nhận xe giả lập',
+  })) await page.getByLabel(label,{exact:true}).fill(value);
+  const created = page.waitForResponse(response =>
+    response.url().endsWith('/api/vehicle/vehicles') && response.request().method() === 'POST');
+  await page.getByRole('button',{name:'Tạo bản nháp'}).click();
+  expect((await created).status()).toBe(201);
+  await expect(page).toHaveURL(/\/xe\/ho-so\/[0-9a-f-]{36}$/,{timeout:30_000});
+}
+
 test('full C2C host and B2C business/branch/employee browser workflow with authorization checks', async ({
   page,
   request,
 }) => {
   test.setTimeout(120000);
   const db = loadDevDb();
+  const hostName = `Chủ xe E2E ${randomUUID().slice(0, 8)}`;
   try {
     const providerUser = await registerVerifiedUser(request, 'e2e-prov');
     const staffUser = await registerVerifiedUser(request, 'e2e-staff');
@@ -89,7 +106,7 @@ test('full C2C host and B2C business/branch/employee browser workflow with autho
     await signInBrowser(page, providerUser.contact);
     await page.goto('/host');
     await expect(page.getByRole('heading', {name: 'Đăng ký trở thành C2C Host'})).toBeVisible();
-    await page.getByLabel('Họ tên theo giấy tờ').fill('Nguyễn Văn Chủ Xe E2E');
+    await page.getByLabel('Họ tên theo giấy tờ').fill(hostName);
     await page.getByLabel('Thành phố hoạt động').fill('TP. Hồ Chí Minh');
     await page.getByRole('button', {name: 'Đăng ký làm C2C Host'}).click();
     await expect(page.getByText('Đăng ký hồ sơ C2C Host thành công')).toBeVisible();
@@ -109,7 +126,7 @@ test('full C2C host and B2C business/branch/employee browser workflow with autho
       await expect(page.getByText(label)).toBeVisible();
     }
     await page.getByRole('button', {name: 'Gửi hồ sơ chờ duyệt'}).click();
-    await expect(page.getByText('Chờ nhân viên BonBon xét duyệt')).toBeVisible();
+    await expect(page.getByRole('status').filter({hasText: 'Đã gửi hồ sơ xác minh. Trạng thái hiện tại: Chờ nhân viên BonBon xét duyệt'})).toBeVisible();
 
     // 4. Register B2C Business via browser & submit legal docs
     await page.goto('/doanh-nghiep');
@@ -147,7 +164,7 @@ test('full C2C host and B2C business/branch/employee browser workflow with autho
     // 3 & 5. STAFF approves Host and Business on /staff/xet-duyet
     await signInBrowser(page, staffUser.contact);
     await page.goto('/staff/xet-duyet');
-    await page.getByRole('button', {name: /Nguyễn Văn Chủ Xe E2E/}).first().click();
+    await page.getByRole('button', {name: new RegExp(hostName)}).filter({hasText: 'Chờ xét duyệt'}).click();
     await expect(page.getByRole('button', {name: 'Duyệt hồ sơ'})).toBeVisible();
     await page.getByRole('button', {name: 'Duyệt hồ sơ'}).click();
     await expect(page.getByText('Đã ghi nhận kết quả xét duyệt')).toBeVisible();
@@ -184,6 +201,19 @@ test('full C2C host and B2C business/branch/employee browser workflow with autho
     await expect(tokenEl).toBeVisible();
     const inviteToken = (await tokenEl.textContent())!.trim();
     expect(inviteToken).toMatch(/^[a-f0-9]{64}$/);
+
+    const fleetName = 'Đội xe E2E ' + taxCode;
+    await page.getByRole('link',{name:'Quản lý xe'}).click();
+    await expect(page).toHaveURL(/\/xe\/nha-cung-cap\/[0-9a-f-]{36}$/,{timeout:30_000});
+    const fleetPath = new URL(page.url()).pathname;
+    await createVehicleBrowser(page,fleetName,'51B'+taxCode);
+    await page.getByLabel('Chi nhánh đích').selectOption({label:'Chi nhánh E2E 2'});
+    await page.getByLabel('Lý do chuyển').fill('Kiểm tra điều kiện điều chuyển');
+    page.once('dialog',dialog=>dialog.accept());
+    const transfer = page.waitForResponse(response=>response.url().endsWith('/transfer')&&response.request().method()==='POST');
+    await page.getByRole('button',{name:'Yêu cầu chuyển chi nhánh'}).click();
+    expect((await transfer).status()).toBe(409);
+    await expect(page.getByRole('alert').filter({hasText:'Chưa thể thực hiện'})).toBeVisible();
     await signOutBrowser(page);
 
     // 8 & 9. Employee accepts invitation & verifies access
@@ -193,6 +223,12 @@ test('full C2C host and B2C business/branch/employee browser workflow with autho
     await page.getByRole('button', {name: 'Chấp nhận'}).click();
     await expect(page.getByText('Bạn đã chấp nhận lời mời')).toBeVisible();
     await expect(page.getByRole('link', {name: new RegExp(`Công ty BonBon E2E ${taxCode}`)})).toBeVisible();
+    const member=await db.businessEmployee.findFirstOrThrow({where:{businessId,accountId:employeeUser.accountId}});
+    const assignment=await db.branchEmployeeAssignment.findFirstOrThrow({where:{employeeId:member.id}});
+    await db.branchEmployeeAssignment.update({where:{id:assignment.id},data:{position:'VEHICLE_MANAGER'}});
+    await page.goto(fleetPath);
+    await expect(page.getByRole('link',{name:fleetName+' Xe mẫu 2024'})).toBeVisible();
+    await expect(page.getByRole('button',{name:'Đăng xe mới'})).toHaveCount(0);
     await signOutBrowser(page);
 
     // 10. Outsider is denied access to the business
@@ -208,4 +244,109 @@ test('provider pages fit mobile viewport 375px cleanly', async ({page}) => {
   await page.setViewportSize({width: 375, height: 700});
   await page.goto('/dang-nhap');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test('Vehicle mobile browser workflow submits, resubmits, publishes, prices and pauses', async ({page,request}) => {
+  test.setTimeout(120000);
+  const db = loadDevDb();
+  const registration = 'http://127.0.0.1:4100/api/v1/hosts/register';
+  const unique = randomBytes(5).toString('hex');
+  const name = 'Xe E2E ' + unique;
+  const png = (background: string) => sharp({create:{width:4,height:4,channels:3,background}}).png().toBuffer();
+  const upload = async (label: string, color: string, document = false) => {
+    await page.getByLabel('Loại tệp').selectOption(document ? 'DOCUMENT' : 'PHOTO');
+    await page.getByLabel('Nhãn tệp').fill(label);
+    if (document) await page.getByLabel('Tên chủ sở hữu').fill('Chủ xe giả lập');
+    await page.getByLabel('Tệp ảnh hoặc bản quét').setInputFiles({name:'fixture.png',mimeType:'image/png',buffer:await png(color)});
+    await expect(page.getByRole('img',{name:'Xem trước tệp sắp tải'})).toBeVisible();
+    await page.getByRole('button',{name:'Tải tệp lên'}).click();
+    await expect(page.getByText(label,{exact:true}).or(page.getByRole('img',{name:label})).first()).toBeVisible();
+  };
+  const review = async (action: string, reason: string) => {
+    await page.getByLabel('Quyết định').selectOption(action);
+    await page.getByLabel('Lý do hoặc ghi chú').fill(reason);
+    if (action === 'APPROVE') {
+      await page.getByLabel('Đã đối chiếu nghi vấn trùng').check();
+      page.once('dialog', dialog => dialog.accept());
+    }
+    await page.getByRole('button',{name:'Ghi nhận xét duyệt'}).click();
+    await expect(page.getByText('Đã ghi kết quả xét duyệt.',{exact:true})).toBeVisible();
+  };
+  try {
+    const owner = await registerVerifiedUser(request,'vehicle-owner');
+    const staff = await registerVerifiedUser(request,'vehicle-staff');
+    const account = await request.post(registration,{headers:{Authorization:'Bearer '+owner.token},data:{legalFullName:name}});
+    expect(account.status()).toBe(201);
+    const {providerId} = await account.json();
+    await db.c2CHost.update({where:{providerId},data:{registrationStatus:'APPROVED',verificationStatus:'APPROVED'}});
+    await db.provider.update({where:{id:providerId},data:{status:'APPROVED'}});
+    await db.roleGrant.create({data:{id:randomUUID(),accountId:staff.accountId,role:'STAFF',effectiveAt:new Date()}});
+    await page.setViewportSize({width:375,height:750});
+    await signInBrowser(page,owner.contact);
+    await page.goto('/host');
+    await page.getByRole('link',{name:'Quản lý xe'}).click();
+    const plate = '51E'+unique;
+    const matchingPlate = await request.post('http://127.0.0.1:4100/api/v1/vehicles',{
+      headers:{Authorization:'Bearer '+owner.token},
+      data:{providerId,vin:'SYN'+randomBytes(7).toString('hex'),plate,brand:'Xe đối chiếu',model:'Fixture',
+        color:'Xám',year:2024,seats:5,category:'Sedan',fuel:'Điện',transmission:'AT',
+        pickupLocation:'Điểm nhận xe',dailyPrice:'450000'},
+    });
+    expect(matchingPlate.status()).toBe(201);
+    await createVehicleBrowser(page,name,plate);
+    const vehiclePath = new URL(page.url()).pathname;
+    const id = vehiclePath.split('/').pop();
+    await expect(page.getByRole('heading',{name:name+' Xe mẫu 2024'})).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await upload('Ảnh trước E2E','blue');
+    await upload('Ảnh sau E2E','purple');
+    await page.getByRole('button',{name:'Chọn ảnh đại diện'}).click();
+    await expect(page.getByText('Ảnh sau E2E · Ảnh đại diện')).toBeVisible();
+    await upload('Giấy đăng ký E2E','#'+unique.slice(0,6),true);
+    await page.getByRole('button',{name:'Gửi xe chờ duyệt'}).click();
+    await expect(page.getByText('Đã gửi xe chờ duyệt.')).toBeVisible();
+    await signOutBrowser(page);
+
+    await signInBrowser(page,staff.contact);
+    await page.goto('/staff/xe');
+    await page.getByLabel('Chỉ xe cần đối chiếu trùng').check();
+    await page.getByRole('link',{name:name+' Xe mẫu 2024'}).click();
+    await expect(page.getByText('Có nghi vấn trùng',{exact:false})).toBeVisible();
+    await review('START','Bắt đầu kiểm tra');
+    await review('REQUEST_CHANGES','Cần thêm hình ảnh chứng minh');
+    await signOutBrowser(page);
+
+    await signInBrowser(page,owner.contact);
+    await page.goto(vehiclePath);
+    await expect(page.getByText('Cần thêm hình ảnh chứng minh',{exact:false})).toBeVisible();
+    await upload('Giấy bổ sung E2E','orange',true);
+    await page.getByRole('button',{name:'Gửi xe chờ duyệt'}).click();
+    await expect(page.getByText('Đã gửi xe chờ duyệt.')).toBeVisible();
+    await signOutBrowser(page);
+
+    await signInBrowser(page,staff.contact);
+    await page.goto('/staff/xe/'+id);
+    await review('START','Đã nhận bổ sung');
+    await review('APPROVE','Đã đối chiếu bản bổ sung');
+    await signOutBrowser(page);
+
+    await signInBrowser(page,owner.contact);
+    await page.goto(vehiclePath);
+    await page.getByLabel('Giá mới (VND/ngày)').fill('530000');
+    await page.getByRole('button',{name:'Cập nhật giá'}).click();
+    await expect(page.getByText('Đã lưu thay đổi.')).toBeVisible();
+    await page.getByRole('button',{name:'Công khai xe'}).click();
+    await page.getByRole('link',{name:'Xem trang công khai'}).click();
+    await expect(page.getByRole('heading',{name:name+' Xe mẫu 2024'})).toBeVisible();
+    await expect(page.getByText('530.000 ₫/ngày',{exact:true})).toBeVisible();
+    await expect(page.getByText('Giấy đăng ký E2E')).toHaveCount(0);
+    await page.goto(vehiclePath);
+    await page.getByRole('button',{name:'Tạm ngừng công khai'}).click();
+    await expect(page.getByRole('button',{name:'Tiếp tục công khai'})).toBeVisible();
+    expect((await request.get('/api/vehicle/vehicles/public/'+id)).status()).toBe(404);
+    await page.goto('/xe/cong-khai/'+id);
+    await expect(page.getByRole('heading',{name:name+' Xe mẫu 2024'})).toHaveCount(0);
+  } finally {
+    await db.$disconnect();
+  }
 });

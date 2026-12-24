@@ -18,12 +18,15 @@ process.env.BONBON_SYNTHETIC_ROLE_GRANTS = 'true';
 require('reflect-metadata');
 const {Test} = require('@nestjs/testing');
 const request = require('supertest');
+const sharp = require('sharp');
 const {AppModule} = require('../dist/app.module');
 const {configureApp} = require('../dist/bootstrap');
 const {PrismaService} = require('../dist/database/prisma.module');
 const {BranchTransferContractService} = require('../dist/providers/ownership/ownership.service');
+const {VEHICLE_OBLIGATIONS} = require('../dist/vehicles/vehicle-obligations');
 
 let app, db, transferContract;
+const syntheticObligations = new Map();
 const password = 'Synthetic provider password 9912';
 const sha = () => randomBytes(32).toString('hex');
 const email = (prefix = 'prov') => `${prefix}-${randomUUID()}@example.invalid`;
@@ -74,7 +77,10 @@ function docPayload(kind, label) {
 }
 
 before(async () => {
-  const fixture = await Test.createTestingModule({imports: [AppModule]}).compile();
+  const fixture = await Test.createTestingModule({imports: [AppModule]})
+    .overrideProvider(VEHICLE_OBLIGATIONS)
+    .useValue({resolve: async (_tx,id) => syntheticObligations.get(id) ?? 'UNKNOWN'})
+    .compile();
   app = fixture.createNestApplication();
   configureApp(app, 'http://localhost:4101');
   await app.init();
@@ -83,6 +89,109 @@ before(async () => {
 });
 after(async () => {
   if (app) await app.close();
+});
+
+test('Vehicle drafts require a verified provider and a canonical VIN remains unique under concurrent writes', async () => {
+  const user = await createUser('vehicle-c2c', ['STAFF']);
+  const reviewer = await createUser('vehicle-reviewer', ['STAFF']);
+  const outsider = await createUser('vehicle-outsider');
+  const registered = await post('hosts/register', {legalFullName: 'Synthetic vehicle owner'}, bearer(user.token));
+  assert.equal(registered.status, 201);
+  const providerId = registered.body.providerId;
+  const vin = 'SYN' + randomBytes(7).toString('hex').toUpperCase();
+  const body = {providerId, vin, brand:'BonBon', model:'Fixture', year:2023, plate:'51A'+randomBytes(4).toString('hex'),
+    color:'Trắng', seats:5, category:'Sedan', fuel:'Xăng', transmission:'AT',
+    pickupLocation:'Điểm nhận xe giả lập', dailyPrice:'450000'};
+  assert.equal((await post('vehicles', body, bearer(user.token))).status, 403);
+  await db.c2CHost.update({where:{providerId},data:{registrationStatus:'APPROVED',verificationStatus:'APPROVED'}});
+  await db.provider.update({where:{id:providerId},data:{status:'APPROVED'}});
+  const drafts = await Promise.all([post('vehicles', body, bearer(user.token)),
+    post('vehicles', {...body,vin:vin.toLowerCase()}, bearer(user.token))]);
+  assert.deepEqual(drafts.map(r=>r.status).sort(), [201,409]);
+  const draft = drafts.find(r=>r.status===201).body;
+  assert.equal(draft.reviewStatus,'DRAFT');
+  assert.equal(draft.depositVnd,null);
+  assert.equal((await get('vehicles/public/'+draft.id)).status,404);
+
+  const url = 'vehicles/'+draft.id;
+  const reviewUrl = 'staff/vehicles/'+draft.id+'/review';
+  const owner = bearer(user.token);
+  const staff = bearer(reviewer.token);
+  const customer = bearer(outsider.token);
+  let version = draft.version;
+  const submit = () => post(url+'/submit', {version}, owner);
+  const review = (action, headers = staff, resolveDuplicates = false) =>
+    post(reviewUrl, {version, action, reason:'Đối chiếu hồ sơ giả lập', resolveDuplicates}, headers);
+  const updateVersion = (result) => {
+    assert.equal(result.status, 201, JSON.stringify(result.body));
+    version = result.body.version;
+    return result.body;
+  };
+  assert.equal((await submit()).status,409);
+  assert.equal((await post(url+'/listing',{version,action:'PUBLISH'},owner)).status,409);
+  assert.equal((await post(url+'/price',{version,dailyPrice:'500000'},customer)).status,403);
+  assert.equal((await patch(url,{...body,version,reviewStatus:'APPROVED'},owner)).status,400);
+
+  const png = (background) => sharp({create:{width:4,height:4,channels:3,background}}).png().toBuffer();
+  const upload = (kind, file, label, metadata={}) => {
+    const call = request(app.getHttpServer()).post('/api/v1/'+url+'/media').set(owner)
+      .field('version',String(version)).field('kind',kind).field('label',label);
+    for (const [key, value] of Object.entries(metadata)) call.field(key,value);
+    return call.attach('file',file,{filename:'synthetic.png',contentType:'image/png'});
+  };
+  assert.equal((await upload('PHOTO',Buffer.from('invalid fixture'),'Ảnh lỗi')).status,400);
+  const front = updateVersion(await upload('PHOTO',await png('blue'),'Ảnh trước')).media[0].id;
+  const rear = updateVersion(await upload('PHOTO',await png('red'),'Ảnh sau')).media.find(x=>x.id!==front).id;
+  updateVersion(await post(url+'/photos/order',{version,photoIds:[rear,front],coverId:rear},owner));
+  const doc = updateVersion(await upload('DOCUMENT',await png('#'+randomBytes(3).toString('hex')),'Đăng ký giả lập',{
+    ownerName:'Chủ xe giả lập',relationType:'SOLE_OWNER',documentKind:'REGISTRATION_CERT_REF',
+  })).media.find(x=>x.kind==='DOCUMENT').id;
+  assert.equal((await get(url+'/media/'+doc)).status,401);
+  assert.equal((await get(url+'/media/'+doc,customer)).status,403);
+  assert.match((await get(url+'/media/'+doc,owner)).headers['content-disposition'],/^attachment/);
+  assert.equal((await get('staff/vehicles/'+draft.id+'/media/'+doc,staff)).status,200);
+  updateVersion(await submit());
+  assert.equal((await review('START', customer)).status,403);
+  assert.equal((await review('START', owner)).status,403);
+  updateVersion(await review('START'));
+  assert.equal((await post(url+'/price',{version,dailyPrice:'500000'},owner)).status,409);
+  updateVersion(await review('REQUEST_CHANGES'));
+  updateVersion(await upload('DOCUMENT',await png('yellow'),'Bản bổ sung',{
+    ownerName:'Chủ xe giả lập',relationType:'SOLE_OWNER',documentKind:'OTHER_EVIDENCE_REF',
+  }));
+  updateVersion(await submit());
+  updateVersion(await review('START'));
+  updateVersion(await review('REJECT'));
+  assert.equal((await get('vehicles/public/'+draft.id)).status,404);
+  updateVersion(await submit());
+  updateVersion(await review('START'));
+  updateVersion(await review('NOTE'));
+  updateVersion(await review('APPROVE'));
+  updateVersion(await post(url+'/listing',{version,action:'PUBLISH'},owner));
+
+  const publicRoute = 'vehicles/public/'+draft.id;
+  const published = await get(publicRoute);
+  assert.equal(published.status,200);
+  assert.deepEqual(Object.keys(published.body).sort(),['coverId','depositStatus','depositVnd','details','id','price']);
+  assert.equal(published.body.coverId,rear);
+  assert.equal((await get(publicRoute+'/cover')).headers['content-type'],'image/png');
+  const historicalPriceId = published.body.price.id;
+  updateVersion(await post(url+'/price',{version,dailyPrice:'510000'},owner));
+  assert.equal((await get(publicRoute)).body.price.dailyPrice,'510000');
+  assert.equal((await db.vehiclePrice.findUnique({where:{id:historicalPriceId}})).dailyPrice.toString(),'450000');
+  await assert.rejects(() => db.vehiclePrice.update({where:{id:historicalPriceId},data:{dailyPrice:'1'}}));
+  const mine = await get(url,owner);
+  assert.equal(mine.body.history.some(x=>x.action==='NOTE'),false);
+  assert.equal((await get('staff/vehicles/'+draft.id,staff)).body.history.some(x=>x.action==='NOTE'),true);
+  assert.ok(await db.auditEvent.findFirst({where:{resourceId:draft.id,action:'VEHICLE_APPROVE'}}));
+  updateVersion(await post(url+'/listing',{version,action:'PAUSE'},owner));
+  assert.equal((await get(publicRoute)).status,404);
+
+  const otherHost = await post('hosts/register',{legalFullName:'Chủ xe giả lập khác'},customer);
+  const otherId = otherHost.body.providerId;
+  await db.c2CHost.update({where:{providerId:otherId},data:{registrationStatus:'APPROVED',verificationStatus:'APPROVED'}});
+  await db.provider.update({where:{id:otherId},data:{status:'APPROVED'}});
+  assert.equal((await post('vehicles',{...body,providerId:otherId},customer)).status,409);
 });
 
 test('C2C host full lifecycle: register, submit docs, prevent self-approval, resubmit, STAFF approve', async () => {
@@ -196,6 +305,10 @@ test('B2C business verification gate, branches, contextual employee roles, revoc
   );
   assert.equal(bizRes.status, 201);
   const businessId = bizRes.body.id;
+  const vehicleBody = {providerId:bizRes.body.providerId,vin:'SYN'+randomBytes(7).toString('hex'),brand:'BonBon',
+    model:'Fleet',year:2024,plate:'51B'+randomBytes(4).toString('hex'),color:'Xanh',seats:5,
+    category:'Sedan',fuel:'Điện',transmission:'AT',pickupLocation:'Điểm nhận xe thử',dailyPrice:'530000'};
+  assert.equal((await post('vehicles',{...vehicleBody,branchId:randomUUID()},bearer(owner.token))).status,403);
 
   // Pending / unverified business CANNOT create branches
   assert.equal(
@@ -318,6 +431,52 @@ test('B2C business verification gate, branches, contextual employee roles, revoc
   assert.equal(b1Create.body.allowed, true);
   assert.equal(b2Create.body.allowed, false); // VEHICLE_MANAGER CANNOT create/submit new vehicle!
   assert.equal(b2Update.body.allowed, true);
+  const ownerCar = await post('vehicles',{...vehicleBody,branchId:b2.body.id},bearer(owner.token));
+  assert.equal(ownerCar.status,201);
+  const managerCar = await post('vehicles',{...vehicleBody,vin:'SYN'+randomBytes(7).toString('hex'),branchId:b1.body.id},bearer(emp.token));
+  assert.equal(managerCar.status,201);
+  assert.equal((await post('vehicles',{...vehicleBody,branchId:b2.body.id},bearer(emp.token))).status,403);
+  const {providerId: _provider, vin: _vin, dailyPrice: _price, ...editDetails} = vehicleBody;
+  const edit = await patch('vehicles/'+ownerCar.body.id,{...editDetails,version:ownerCar.body.version,color:'Trắng'},bearer(emp.token));
+  assert.equal(edit.status,200);
+  assert.equal((await post('vehicles/'+ownerCar.body.id+'/submit',{version:edit.body.version},bearer(emp.token))).status,403);
+  assert.equal((await get('vehicles/'+ownerCar.body.id,bearer(outsider.token))).status,403);
+  assert.equal((await post('vehicles/'+ownerCar.body.id+'/transfer',{
+    version:edit.body.version,toBranchId:b1.body.id,reason:'Kiểm tra nghĩa vụ chưa xác định',
+  },bearer(owner.token))).status,409);
+  assert.equal((await db.vehicle.findUnique({where:{id:ownerCar.body.id}})).branchId,b2.body.id);
+  syntheticObligations.set(ownerCar.body.id,'ACTIVE');
+  const transferBody = {version:edit.body.version,toBranchId:b1.body.id,reason:'Điều chuyển xe thử nghiệm'};
+  const transferRoute = 'vehicles/'+ownerCar.body.id+'/transfer';
+  assert.equal((await post(transferRoute,transferBody,bearer(owner.token))).status,409);
+  syntheticObligations.set(ownerCar.body.id,'CLEAR');
+  assert.equal((await post(transferRoute,transferBody,bearer(emp.token))).status,403);
+  const moved = await post(transferRoute,transferBody,bearer(owner.token));
+  assert.equal(moved.status,201);
+  assert.equal(moved.body.id,ownerCar.body.id);
+  assert.equal(moved.body.vin,ownerCar.body.vin);
+  assert.equal(moved.body.branchId,b1.body.id);
+  const movement = await db.branchTransferHistory.findFirst({where:{vehicleRefId:ownerCar.body.id}});
+  assert.equal(movement.fromBranchId,b2.body.id);
+  assert.equal(movement.toBranchId,b1.body.id);
+  assert.equal(movement.performedBy,owner.accountId);
+
+  const readOnlyInvite = await post(`businesses/${businessId}/invitations`,{
+    contact:outsider.contact,assignments:[
+      {branchId:b1.body.id,position:'BOOKING_STAFF'},{branchId:b2.body.id,position:'HANDOVER_STAFF'},
+    ],
+  },bearer(owner.token));
+  assert.equal(readOnlyInvite.status,201);
+  assert.equal((await post(`invitations/${readOnlyInvite.body.id}/accept`,{
+    token:readOnlyInvite.body.devInviteToken,
+  },bearer(outsider.token))).status,201);
+  assert.equal((await get('vehicles/'+ownerCar.body.id,bearer(outsider.token))).status,200);
+  assert.equal((await patch('vehicles/'+ownerCar.body.id,{
+    ...editDetails,version:moved.body.version,color:'Đen',
+  },bearer(outsider.token))).status,403);
+  assert.equal((await post('vehicles',{
+    ...vehicleBody,vin:'SYN'+randomBytes(7).toString('hex'),branchId:b2.body.id,
+  },bearer(outsider.token))).status,403);
 
   // MANAGER at branch 1 CANNOT invite MANAGER or grant OWNER
   assert.equal(

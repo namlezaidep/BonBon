@@ -20,7 +20,7 @@ Statuses retained from 10; no rates/amounts invented. Decisions can be versioned
 | AP11 OWNER_APPROVAL_REQUIRED | email/storage/callback staffing & verified contact/OTP provider → approve consent/proof & staffing; B1.65 confirmed only | delivery/contact challenge / verify/notice | no SLA extension |
 | AP12 OWNER_APPROVAL_REQUIRED | leave legacy archive vs selective migration → separate mapping/consent/reconciliation approval | mapping staging / migration only | financial/PII risk |
 | AP13 NOT_VERIFIED | PostgreSQL cục bộ, npm và cấu hình Compose đã xác minh. Còn thử container, backup/restore và phê duyệt RPO/RTO. So sánh diễn tập khôi phục cluster và diễn tập theo bản sao lưu để đo dữ liệu mất và thời gian phục hồi. | infra, backup / readiness | Gate vận hành và khôi phục dữ liệu. |
-| AP14 NOT_VERIFIED | B1.1–B1.4 được xác nhận trực tiếp trong Master Prompt 03. B1.65 theo Master Prompt 02. Cần nguồn xác nhận B1.5–B1.64. | affected rules / impacted contracts | no inferred policies |
+| AP14 CONFIRMED / SOURCE_RECONSTRUCTION_REQUIRED | Chủ dự án xác nhận đã chốt B1.1–B1.65 và cho phép tiếp tục Prompt 05 từ nguồn hiện có. Danh mục ghi riêng 45 mã thiếu nguồn nội dung. | [Danh mục B1](business-analysis/CONFIRMED-BUSINESS-DECISIONS-B1.md) | Giữ các policy tài chính và pháp lý đang chờ phê duyệt. |
 | AP15 OWNER_APPROVAL_REQUIRED | search ranking, support SLA general, review moderation and report precision → scoped/evidence-based defaults only after review | reports/review / search | moderation/privacy |
 | AP16 LEGAL_REVIEW_REQUIRED / OWNER_APPROVAL_REQUIRED | legacy 5y proposed vs class-schedule → legal retention & owner approval | legal holds/archive / subject requests | retain evidence until authorized |
 

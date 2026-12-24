@@ -2,6 +2,7 @@
 
 import {useCallback, useEffect, useState} from 'react';
 import {useRouter} from 'next/navigation';
+import Link from 'next/link';
 import {
   BUSINESS_DOC_LABELS,
   HOST_DOC_LABELS,
@@ -119,6 +120,7 @@ export function StaffReviewPortal() {
         <p className="mt-1 text-sm text-slate-600">
           Chỉ tài khoản có vai trò STAFF được quyền xem và xét duyệt. Nghiêm cấm tự duyệt hồ sơ của chính mình.
         </p>
+        <Link className="mt-3 inline-block font-semibold text-emerald-800 underline" href="/staff/xe">Xét duyệt hồ sơ xe</Link>
       </div>
 
       {errorMsg && (
