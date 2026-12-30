@@ -20,9 +20,14 @@ export class VehicleAccess {
     const ready=write ? await tx.provider.findUniqueOrThrow({
       where:{id:providerId},include:{c2cHost:true,business:true,ownerAccount:{select:{status:true}}},
     }) : provider;
+    const verifyCurrent=write&&(capability==='vehicle:manage_price'||capability==='vehicle:manage_policy');
     if (ready.type==='C2C' && ready.c2cHost?.accountId===actor.accountId && !branchId) {
       if (write && (ready.status!=='APPROVED'||ready.ownerAccount.status!=='ACTIVE'||ready.c2cHost.verificationStatus!=='APPROVED'||ready.c2cHost.registrationStatus!=='APPROVED')) {
         throw new ForbiddenException();
+      }
+      if (verifyCurrent) {
+        const version=await tx.hostVerification.findFirst({where:{hostId:ready.c2cHost.id},orderBy:{version:'desc'}});
+        if (!version||version.status!=='APPROVED'||(version.expiresAt&&version.expiresAt<=new Date())) throw new ForbiddenException();
       }
       return {providerType:'C2C',businessId:null,branchId:null} as const;
     }
@@ -33,6 +38,10 @@ export class VehicleAccess {
     await this.providers.requireBusinessCapability(actor.accountId,ready.business.id,capability,{
       branchId,requireVerified:write,client:tx,
     });
+    if (verifyCurrent) {
+      const version=await tx.businessVerification.findFirst({where:{businessId:ready.business.id},orderBy:{version:'desc'}});
+      if (!version||version.status!=='APPROVED'||(version.expiresAt&&version.expiresAt<=new Date())) throw new ForbiddenException();
+    }
     return {providerType:'B2C',businessId:ready.business.id,branchId} as const;
   }
 

@@ -1,5 +1,5 @@
 import {
-  Body, Controller, Delete, Get, Module, Param, ParseUUIDPipe, Patch, Post, Query, Req, StreamableFile, UploadedFile, UseGuards, UseInterceptors,
+  Body, Controller, Delete, Get, Module, Param, ParseUUIDPipe, Patch, Post, Put, Query, Req, StreamableFile, UploadedFile, UseGuards, UseInterceptors,
 } from '@nestjs/common';
 import {FileInterceptor} from '@nestjs/platform-express';
 import {ApiBearerAuth,ApiConsumes,ApiOperation,ApiTags} from '@nestjs/swagger';
@@ -8,13 +8,17 @@ import {CurrentUser, Public} from '../auth/access.decorators';
 import type {Actor,ActorRequest} from '../auth/access.guard';
 import {ProvidersModule} from '../providers/providers.module';
 import {Roles,RolesGuard,RolesModule} from '../roles/roles.module';
+import {SearchModule} from '../search/search.module';
+import {SearchService} from '../search/search.service';
+import {VehicleAvailabilityQuery, VehicleSearchQuery} from '../search/search.dto';
 import {VehicleAccess} from './vehicle-access';
 import {
   CreateVehicleDto,EditVehicleDto,VehicleListingDto,VehicleMediaDto,VehiclePhotoOrderDto,VehiclePriceDto,VehicleQueryDto,VehicleReviewDto,
   VehicleReviewQueryDto,VehicleTransferDto,VehicleVersionDto,
 } from './vehicle.dto';
 import {FILE_LIMIT,type UploadedVehicleFile} from './vehicle-file';
-import {unresolvedVehicleObligations,VEHICLE_OBLIGATIONS} from './vehicle-obligations';
+import {VEHICLE_OBLIGATIONS} from './vehicle-obligations';
+import {BookingSchedule,BookingScheduleModule} from '../bookings/booking-schedule.module';
 import {VehiclesService} from './vehicles.service';
 
 function responseFile(content:Uint8Array, attachment=false) {
@@ -26,7 +30,7 @@ function responseFile(content:Uint8Array, attachment=false) {
 @ApiBearerAuth()
 @Controller('vehicles')
 class VehiclesController {
-  constructor(private readonly vehicles:VehiclesService) {}
+  constructor(private readonly vehicles:VehiclesService, private readonly search:SearchService) {}
 
   @Post()
   @ApiOperation({summary:'Tạo hồ sơ xe cho Host hoặc chi nhánh đã xác minh'})
@@ -40,12 +44,43 @@ class VehiclesController {
   @Get('providers/:providerId/options')
   options(@CurrentUser() actor:Actor,@Param('providerId',ParseUUIDPipe) providerId:string) {return this.vehicles.options(actor,providerId);}
   @Public()
+  @Get('search')
+  @ApiOperation({summary:'Tìm xe công khai theo từ khóa, bộ lọc và ngày thuê'})
+  findVehicles(@Query() query:VehicleSearchQuery) {return this.search.search(query);}
+  @Public()
+  @Get('availability')
+  @ApiOperation({summary:'Tra cứu khả dụng, không giữ chỗ'})
+  availability(@Query() query:VehicleAvailabilityQuery) {return this.search.availability(query);}
+  @Public()
+  @Get(':id/pricing')
+  async currentPricing(@Param('id',ParseUUIDPipe) id:string) {
+    const {dailyPrice,priceVersion,priceVersionId,effectiveAt}=await this.search.priceSource(id);
+    return {dailyPrice,priceVersion,priceVersionId,effectiveAt,currency:'VND'};
+  }
+  @Put(':id/pricing')
+  updatePricing(@CurrentUser() actor:Actor,@Param('id',ParseUUIDPipe) id:string,@Body() body:VehiclePriceDto,@Req() req:ActorRequest) {
+    return this.vehicles.price(actor,id,body,req.correlationId);
+  }
+  @Get(':id/pricing/history')
+  pricingHistory(@CurrentUser() actor:Actor,@Param('id',ParseUUIDPipe) id:string) {
+    return this.vehicles.priceHistory(actor,id);
+  }
+  @Public()
   @Get('public/:id')
   @ApiOperation({summary:'Thông tin công khai của xe đã duyệt và đủ điều kiện'})
-  publicVehicle(@Param('id',ParseUUIDPipe) id:string) {return this.vehicles.publicVehicle(id);}
+  publicVehicle(@Param('id',ParseUUIDPipe) id:string) {return this.search.publicVehicle(id);}
   @Public()
   @Get('public/:id/cover')
-  async publicCover(@Param('id',ParseUUIDPipe) id:string) {return responseFile(await this.vehicles.publicCover(id));}
+  async publicCover(@Param('id',ParseUUIDPipe) id:string) {return responseFile(await this.search.photo(id));}
+  @Public()
+  @Get('public/:id/catalog')
+  @ApiOperation({summary:'Chi tiết xe, nhà cung cấp và thư viện ảnh công khai'})
+  catalog(@Param('id',ParseUUIDPipe) id:string) {return this.search.detail(id);}
+  @Public()
+  @Get('public/:id/photos/:photoId')
+  async publicPhoto(@Param('id',ParseUUIDPipe) id:string,@Param('photoId',ParseUUIDPipe) photoId:string) {
+    return responseFile(await this.search.photo(id,photoId));
+  }
   @Get(':id')
   detail(@CurrentUser() actor:Actor,@Param('id',ParseUUIDPipe) id:string) {return this.vehicles.detail(actor,id);}
   @Patch(':id')
@@ -115,8 +150,9 @@ class StaffVehiclesController {
 }
 
 @Module({
-  imports:[ProvidersModule, AuditModule, RolesModule],
+  imports:[ProvidersModule, AuditModule, RolesModule, SearchModule,BookingScheduleModule],
   controllers:[VehiclesController, StaffVehiclesController],
-  providers:[VehicleAccess,VehiclesService,{provide:VEHICLE_OBLIGATIONS,useValue:unresolvedVehicleObligations}],
+  providers:[VehicleAccess,VehiclesService,{provide:VEHICLE_OBLIGATIONS,useExisting:BookingSchedule}],
+  exports:[VehicleAccess],
 })
 export class VehiclesModule {}

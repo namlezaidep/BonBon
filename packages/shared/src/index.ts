@@ -119,6 +119,8 @@ export type BusinessCapability =
   | 'vehicle:read'
   | 'vehicle:create_or_submit'
   | 'vehicle:update_existing'
+  | 'vehicle:manage_price'
+  | 'vehicle:manage_policy'
   | 'vehicle:track_status'
   | 'vehicle:allocate'
   | 'vehicle:transfer_branch'
@@ -126,6 +128,10 @@ export type BusinessCapability =
   | 'booking:process'
   | 'handover:read'
   | 'handover:record'
+  | 'incident:report'
+  | 'incident:read'
+  | 'incident:manage'
+  | 'insurance:manage'
   | 'finance:modify'
   | 'refund:approve';
 
@@ -136,22 +142,27 @@ export const BUSINESS_POSITION_CAPABILITIES: Record<BusinessPosition, readonly B
     'branch:read', 'branch:manage',
     'employee:read', 'employee:manage_business', 'employee:manage_branch', 'employee:grant_owner',
     'vehicle:read', 'vehicle:create_or_submit', 'vehicle:update_existing', 'vehicle:track_status', 'vehicle:allocate', 'vehicle:transfer_branch',
+    'vehicle:manage_price', 'vehicle:manage_policy',
     'booking:read', 'booking:process',
     'handover:read', 'handover:record',
+    'incident:report', 'incident:read', 'incident:manage', 'insurance:manage',
   ],
   MANAGER: [
     'business:read',
     'branch:read', 'branch:manage',
     'employee:read', 'employee:manage_branch',
     'vehicle:read', 'vehicle:create_or_submit', 'vehicle:update_existing', 'vehicle:track_status', 'vehicle:allocate', 'vehicle:transfer_branch',
+    'vehicle:manage_price', 'vehicle:manage_policy',
     'booking:read', 'booking:process',
     'handover:read', 'handover:record',
+    'incident:report', 'incident:read', 'incident:manage', 'insurance:manage',
   ],
   // Per B1.11: VEHICLE_MANAGER CANNOT create or submit new vehicles for approval.
   VEHICLE_MANAGER: [
     'business:read',
     'branch:read',
     'vehicle:read', 'vehicle:update_existing', 'vehicle:track_status', 'vehicle:allocate',
+    'incident:report', 'incident:read',
   ],
   // BOOKING_STAFF cannot modify financial data or approve refunds.
   BOOKING_STAFF: [
@@ -166,6 +177,8 @@ export const BUSINESS_POSITION_CAPABILITIES: Record<BusinessPosition, readonly B
     'branch:read',
     'vehicle:read',
     'handover:read', 'handover:record',
+    // Reports only; reads back their own reports, never decides compensation.
+    'incident:report',
   ],
 };
 

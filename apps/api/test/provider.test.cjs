@@ -1,4 +1,4 @@
-const {test, before, after} = require('node:test');
+const {test, beforeEach, afterEach} = require('node:test');
 const assert = require('node:assert/strict');
 const {randomUUID, randomBytes} = require('node:crypto');
 const {existsSync} = require('node:fs');
@@ -24,9 +24,16 @@ const {configureApp} = require('../dist/bootstrap');
 const {PrismaService} = require('../dist/database/prisma.module');
 const {BranchTransferContractService} = require('../dist/providers/ownership/ownership.service');
 const {VEHICLE_OBLIGATIONS} = require('../dist/vehicles/vehicle-obligations');
+const {RENTAL_SCHEDULE} = require('../dist/search/availability');
+const {BookingSchedule} = require('../dist/bookings/booking-schedule.module');
+const {BookingClock} = require('../dist/bookings/booking-clock');
+const {BookingLedger} = require('../dist/bookings/booking-ledger');
 
 let app, db, transferContract;
+let realSchedule;
+const useRealSchedule = new Set();
 const syntheticObligations = new Map();
+const syntheticSchedules = new Map();
 const password = 'Synthetic provider password 9912';
 const sha = () => randomBytes(32).toString('hex');
 const email = (prefix = 'prov') => `${prefix}-${randomUUID()}@example.invalid`;
@@ -36,6 +43,10 @@ const post = (route, body = {}, headers = {}) =>
   request(app.getHttpServer()).post('/api/v1/' + route).set(headers).send(body);
 const patch = (route, body = {}, headers = {}) =>
   request(app.getHttpServer()).patch('/api/v1/' + route).set(headers).send(body);
+const put = (route, body = {}, headers = {}) =>
+  request(app.getHttpServer()).put('/api/v1/' + route).set(headers).send(body);
+const remove = (route, body = {}, headers = {}) =>
+  request(app.getHttpServer()).delete('/api/v1/' + route).set(headers).send(body);
 const get = (route, headers = {}) =>
   request(app.getHttpServer()).get('/api/v1/' + route).set(headers);
 
@@ -76,18 +87,206 @@ function docPayload(kind, label) {
   };
 }
 
-before(async () => {
+async function confirmHostFixture(providerId, reviewerId) {
+  const host = await db.c2CHost.update({
+    where:{providerId},data:{registrationStatus:'APPROVED',verificationStatus:'APPROVED'},
+  });
+  await db.provider.update({where:{id:providerId},data:{status:'APPROVED'}});
+  return db.hostVerification.create({data:{
+    id:randomUUID(),hostId:host.id,version:1,status:'APPROVED',reviewerId,decidedAt:new Date(),
+    expiresAt:new Date(Date.now()+86400_000),
+  }});
+}
+
+beforeEach(async () => {
   const fixture = await Test.createTestingModule({imports: [AppModule]})
     .overrideProvider(VEHICLE_OBLIGATIONS)
     .useValue({resolve: async (_tx,id) => syntheticObligations.get(id) ?? 'UNKNOWN'})
+    .overrideProvider(RENTAL_SCHEDULE)
+    .useValue({read: async (ids,range) => ids.every(id=>useRealSchedule.has(id))?realSchedule.read(ids,range):({
+      complete: ids.every(id => syntheticSchedules.has(id)),
+      records: ids.flatMap(id => syntheticSchedules.get(id) ?? []),
+    })})
     .compile();
   app = fixture.createNestApplication();
   configureApp(app, 'http://localhost:4101');
   await app.init();
   db = app.get(PrismaService);
   transferContract = app.get(BranchTransferContractService);
+  realSchedule = app.get(BookingSchedule);
 });
-after(async () => {
+
+test('Booking uses immutable snapshots and PostgreSQL serializes holds, commit-time expiry and recovery',async()=>{
+  const host=await createUser('booking-host');
+  const staff=await createUser('booking-kyc',['STAFF']);
+  const first=await createUser('booking-first');
+  const second=await createUser('booking-second');
+  const unverified=await createUser('booking-cutoff');
+  const owner=bearer(host.token);
+  const reviewer=bearer(staff.token);
+  const auth=(user)=>bearer(user.token);
+  const registered=await post('hosts/register',{legalFullName:'Booking fixture'},owner);
+  assert.equal(registered.status,201);
+  const providerId=registered.body.providerId;
+  await confirmHostFixture(providerId,staff.accountId);
+  const id=randomUUID();
+  const evidenceId=randomUUID();
+  const vin='SYN'+randomBytes(7).toString('hex').toUpperCase();
+  const raw=await sharp({create:{width:4,height:4,channels:3,background:'navy'}}).png().toBuffer();
+  await db.$transaction(async tx=>{
+    await tx.vehicle.create({data:{
+      id,providerId,providerType:'C2C',vin,plate:'51A12346',createdById:host.accountId,managerId:host.accountId,
+      details:{brand:'BonBon',model:'Booking fixture',year:2026,color:'Xanh',category:'Sedan',seats:5,
+        transmission:'AT',fuel:'Điện',pickupLocation:'Điểm nhận giả lập'},
+      reviewStatus:'APPROVED',listingStatus:'PUBLISHED',operationStatus:'READY',
+    }});
+    await tx.vehicleOwnershipEvidence.create({data:{
+      id:evidenceId,providerId,vehicleRefId:id,normalizedVin:vin,legalOwnerName:'Fixture',
+      operatorType:'C2C',relationType:'SOLE_OWNER',documentKind:'REGISTRATION_CERT_REF',storageKey:'fixture/'+evidenceId,
+      sha256:sha(),mimeType:'image/png',sizeBytes:raw.length,verificationStatus:'APPROVED',submittedBy:host.accountId,
+    }});
+    await tx.vehicleOperatorRelationship.create({data:{
+      id:randomUUID(),providerId,vehicleRefId:id,normalizedVin:vin,evidenceId,relationType:'SOLE_OWNER',status:'ACTIVE',
+    }});
+    await tx.vehiclePrice.create({data:{id:randomUUID(),vehicleId:id,actorId:host.accountId,version:1,dailyPrice:'450000'}});
+    await tx.vehicleMedia.create({data:{id:randomUUID(),vehicleId:id,kind:'PHOTO',label:'Fixture',sha256:sha(),content:raw,isCover:true}});
+  });
+  useRealSchedule.add(id);
+  const addReview=async(user,kind)=>db.identityDocumentReview.create({data:{
+    id:randomUUID(),accountId:user.accountId,version:1,kind,status:'APPROVED',reviewerId:staff.accountId,
+    reason:'Synthetic KYC evidence',decidedAt:new Date(),validUntil:new Date(Date.now()+86400_000),
+  }});
+  await addReview(first,'CCCD');await addReview(first,'GPLX');
+  await addReview(second,'CCCD');await addReview(second,'GPLX');
+  assert.equal((await get('bookings/eligibility',auth(first))).body.eligible,true);
+  assert.equal((await get('bookings/eligibility',auth(unverified))).body.eligible,false);
+  const getQuote=(day1,day2)=>post('pricing/quote',{vehicleId:id,startDate:day1,endDate:day2});
+  const data=(quote)=>({
+    vehicleId:id,startDate:quote.startDate,endDate:quote.endDate,requestKey:randomUUID(),priceVersionId:quote.priceVersionId,
+    policyVersionIds:quote.policies.map(row=>row.policyVersionId),
+  });
+  const period=['2030-05-10','2030-05-12'];
+  const noPolicy=await getQuote(...period);
+  assert.deepEqual(noPolicy.body.policies,[]);
+  assert.equal((await post('bookings',{...data(noPolicy.body),policyVersionIds:[randomUUID()]},auth(first))).status,409);
+  assert.equal(await db.booking.count({where:{vehicleId:id}}),0);
+  const draft=await post('vehicles/'+id+'/policies',{
+    category:'RETURN',content:'Trao đổi với nhà cung cấp về điểm trả xe trước khi nhận xe.',
+  },owner);
+  assert.equal(draft.status,201);
+  assert.equal((await post('policies/'+draft.body.id+'/submit',{version:1},owner)).status,201);
+  assert.equal((await post('staff/rental-policies/'+draft.body.id+'/review',{
+    version:1,action:'APPROVE',reason:'Synthetic approved operation clause',
+  },reviewer)).status,201);
+
+  const priced=(await getQuote(...period)).body;
+  const candidate=data(priced);
+  assert.equal((await post('bookings',candidate,auth(unverified))).status,403);
+  await addReview(unverified,'CCCD');
+  assert.equal((await post('bookings',candidate,auth(unverified))).status,403);
+  await db.account.update({where:{id:first.accountId},data:{rentalRestrictedAt:new Date()}});
+  assert.equal((await post('bookings',candidate,auth(first))).status,403);
+  await db.account.update({where:{id:first.accountId},data:{rentalRestrictedAt:null}});
+  assert.equal((await post('bookings',{...candidate,customerId:second.accountId},auth(first))).status,400);
+  assert.equal((await post('bookings',{...candidate,endDate:period[0]},auth(first))).status,400);
+
+  const a=await post('bookings',candidate,auth(first));
+  const b=await post('bookings',data(priced),auth(second));
+  const partial=await post('bookings',data((await getQuote('2030-05-11','2030-05-13')).body),auth(second));
+  assert.equal(a.status,201,JSON.stringify(a.body));
+  assert.equal(b.status,201);
+  assert.equal(partial.status,201);
+  assert.equal(a.body.status,'REQUESTED');
+  assert.equal(a.body.price.rentAmount,'900000');
+  assert.equal(a.body.price.depositAmount,null);
+  assert.equal(a.body.policies.length,1);
+  assert.equal((await post('bookings',candidate,auth(first))).body.id,a.body.id);
+  assert.equal(await db.bookingReservation.count({where:{vehicleId:id}}),0);
+  assert.equal((await get('bookings/'+a.body.id,auth(second))).status,404);
+  assert.equal((await get('provider/bookings/'+a.body.id,auth(unverified))).status,404);
+  assert.equal((await get('staff/bookings/'+a.body.id,auth(first))).status,403);
+  assert.equal((await post('internal/bookings/expire',{},auth(first))).status,404);
+
+  const price=await put('vehicles/'+id+'/pricing',{version:1,dailyPrice:'510000'},owner);
+  assert.equal(price.status,200);
+  assert.equal((await get('bookings/'+a.body.id,auth(first))).body.price.rentAmount,'900000');
+  const action=(booking,operation,headers=owner,body={})=>post('provider/bookings/'+booking+'/'+operation,body,headers);
+  assert.equal((await action(a.body.id,'approve',auth(first))).status,404);
+  const scopeDashboard=await get('provider/bookings?status=REQUESTED',owner);
+  assert.equal(scopeDashboard.body.items.filter(item=>item.vehicleId===id).length,3);
+  await db.vehicle.update({where:{id},data:{listingStatus:'PAUSED',operationStatus:'INACTIVE'}});
+  assert.equal((await action(a.body.id,'approve')).status,404);
+  await db.vehicle.update({where:{id},data:{listingStatus:'PUBLISHED',operationStatus:'READY'}});
+  const racing=await Promise.all([action(a.body.id,'approve'),action(b.body.id,'approve')]);
+  assert.deepEqual(racing.map(res=>res.status).sort(),[201,409],JSON.stringify(racing.map(res=>res.body)));
+  const winner=racing.find(res=>res.status===201).body;
+  assert.equal(winner.status,'APPROVED_AWAITING_PAYMENT');
+  assert.equal(winner.clockStatus,'READY');
+  assert.equal(await db.bookingReservation.count({where:{vehicleId:id,releasedAt:null}}),1);
+  const [proof]=await db.$queryRaw`SELECT
+    (b.approved_at IS NOT NULL AND b.approved_at <= clock_timestamp()) AS exact,
+    (b.payment_expires_at = b.approved_at + interval '30 minutes') AS duration,
+    (m.booking_id = b.id) AS marker_present
+    FROM booking b JOIN booking_approval_marker m ON m.booking_id=b.id WHERE b.id=${winner.id}::uuid`;
+  assert.deepEqual(proof,{exact:true,duration:true,marker_present:true});
+  await assert.rejects(()=>db.booking.update({where:{id:winner.id},data:{paymentExpiresAt:null}}));
+  const live=await get('vehicles/availability?vehicleId='+id+'&startDate='+period[0]+'&endDate='+period[1]);
+  assert.equal(live.body.items[0].status,'UNAVAILABLE');
+  assert.equal((await action(partial.body.id,'approve')).status,409);
+
+  const conflicting=await db.booking.findUniqueOrThrow({where:{id:partial.body.id}});
+  await assert.rejects(()=>db.bookingReservation.create({data:{
+    bookingId:conflicting.id,vehicleId:id,startAt:conflicting.startAt,endAt:conflicting.endAt,
+  }}),/booking_reservation_no_overlap|23P01/i);
+
+  const adjacent=await post('bookings',data((await getQuote('2030-05-12','2030-05-14')).body),auth(first));
+  assert.equal(adjacent.status,201);
+  assert.equal((await action(adjacent.body.id,'approve')).status,201);
+  assert.equal((await action(adjacent.body.id,'approve')).status,409);
+  assert.equal((await post('bookings/'+adjacent.body.id+'/cancel',{},auth(first))).status,409);
+  assert.equal((await action(partial.body.id,'reject',owner,{reason:'  '})).status,400);
+  assert.equal((await action(partial.body.id,'reject',owner,{reason:'Lịch đã kín'})).status,201);
+  assert.equal((await action(partial.body.id,'reject',owner,{reason:'Lịch đã kín'})).status,409);
+  assert.equal(await db.bookingReservation.count({where:{bookingId:partial.body.id}}),0);
+  const cancelled=await post('bookings',data((await getQuote('2030-08-01','2030-08-02')).body),auth(first));
+  assert.equal(cancelled.status,201);
+  assert.equal((await post('bookings/'+cancelled.body.id+'/cancel',{},auth(second))).status,404);
+  assert.equal((await post('bookings/'+cancelled.body.id+'/cancel',{},auth(first))).body.status,'CANCELLED');
+  assert.equal((await post('bookings/'+cancelled.body.id+'/cancel',{},auth(first))).status,409);
+  const cancelledRow=await db.booking.findUniqueOrThrow({where:{id:cancelled.body.id}});
+  await assert.rejects(()=>db.bookingReservation.create({data:{
+    bookingId:cancelledRow.id,vehicleId:id,startAt:cancelledRow.startAt,endAt:cancelledRow.endAt,
+  }}),/holding state|23514/i);
+
+  const cal=['2030-06-01','2030-06-03'];
+  const historic=await post('bookings',data((await getQuote(...cal)).body),auth(first));
+  const next=await post('bookings',data((await getQuote(...cal)).body),auth(second));
+  const markHistoric=async bookingId=>db.$transaction(async tx=>{
+    const row=await tx.booking.findUniqueOrThrow({where:{id:bookingId}});
+    await tx.bookingApprovalMarker.create({data:{bookingId,actorId:host.accountId}});
+    await tx.bookingReservation.create({data:{bookingId,vehicleId:id,startAt:row.startAt,endAt:row.endAt}});
+    await tx.$executeRaw`WITH instant AS MATERIALIZED (SELECT clock_timestamp() AS at)
+      UPDATE booking SET status='APPROVED_AWAITING_PAYMENT',clock_status='READY',
+        approved_at=instant.at-interval '31 minutes',payment_expires_at=instant.at-interval '1 minute'
+      FROM instant WHERE id=${bookingId}::uuid`;
+  });
+  await markHistoric(historic.body.id);
+  assert.equal((await action(next.body.id,'approve')).status,201);
+  assert.equal((await db.booking.findUniqueOrThrow({where:{id:historic.body.id}})).status,'EXPIRED');
+  const workerCase=await post('bookings',data((await getQuote('2030-07-01','2030-07-02')).body),auth(first));
+  await markHistoric(workerCase.body.id);
+  await Promise.all([app.get(BookingClock).runBatch(),new BookingClock(db,app.get(BookingLedger)).runBatch()]);
+  await app.get(BookingClock).runBatch();
+  assert.equal((await db.booking.findUniqueOrThrow({where:{id:workerCase.body.id}})).status,'EXPIRED');
+  assert.equal(await db.bookingEvent.count({where:{bookingId:workerCase.body.id,action:'EXPIRED'}}),1);
+  assert.ok((await db.bookingReservation.findUniqueOrThrow({where:{bookingId:workerCase.body.id}})).releasedAt);
+  assert.equal((await get('staff/bookings/'+winner.id,reviewer)).status,200);
+  const byCode=await get('staff/bookings?code='+winner.code,reviewer);
+  assert.deepEqual(byCode.body.items.map(item=>item.id),[winner.id]);
+  await assert.rejects(()=>db.bookingPriceSnapshot.update({where:{bookingId:winner.id},data:{dailyPrice:'1'}}));
+  await assert.rejects(()=>db.bookingPolicySnapshot.deleteMany({where:{bookingId:winner.id}}));
+});
+afterEach(async () => {
   if (app) await app.close();
 });
 
@@ -95,6 +294,16 @@ test('Vehicle drafts require a verified provider and a canonical VIN remains uni
   const user = await createUser('vehicle-c2c', ['STAFF']);
   const reviewer = await createUser('vehicle-reviewer', ['STAFF']);
   const outsider = await createUser('vehicle-outsider');
+  const admin=await createUser('policy-admin',['ADMIN']);
+  const adminReviewer=await createUser('policy-admin-reviewer',['ADMIN']);
+  const platformFixture=await db.rentalPolicy.findFirst({
+    where:{vehicleId:null,category:'PICKUP'},include:{versions:{orderBy:{version:'desc'},take:1}},
+  });
+  if (platformFixture) {
+    assert.equal((await remove('policies/'+platformFixture.id,{
+      version:platformFixture.versions[0].version,
+    },bearer(admin.token))).status,200);
+  }
   const registered = await post('hosts/register', {legalFullName: 'Synthetic vehicle owner'}, bearer(user.token));
   assert.equal(registered.status, 201);
   const providerId = registered.body.providerId;
@@ -103,8 +312,7 @@ test('Vehicle drafts require a verified provider and a canonical VIN remains uni
     color:'Trắng', seats:5, category:'Sedan', fuel:'Xăng', transmission:'AT',
     pickupLocation:'Điểm nhận xe giả lập', dailyPrice:'450000'};
   assert.equal((await post('vehicles', body, bearer(user.token))).status, 403);
-  await db.c2CHost.update({where:{providerId},data:{registrationStatus:'APPROVED',verificationStatus:'APPROVED'}});
-  await db.provider.update({where:{id:providerId},data:{status:'APPROVED'}});
+  await confirmHostFixture(providerId,reviewer.accountId);
   const drafts = await Promise.all([post('vehicles', body, bearer(user.token)),
     post('vehicles', {...body,vin:vin.toLowerCase()}, bearer(user.token))]);
   assert.deepEqual(drafts.map(r=>r.status).sort(), [201,409]);
@@ -184,14 +392,202 @@ test('Vehicle drafts require a verified provider and a canonical VIN remains uni
   assert.equal(mine.body.history.some(x=>x.action==='NOTE'),false);
   assert.equal((await get('staff/vehicles/'+draft.id,staff)).body.history.some(x=>x.action==='NOTE'),true);
   assert.ok(await db.auditEvent.findFirst({where:{resourceId:draft.id,action:'VEHICLE_APPROVE'}}));
+
+  const priceRoute=url+'/pricing';
+  const quoteInput={vehicleId:draft.id,startDate:'2028-04-10',endDate:'2028-04-13'};
+  assert.equal((await post('pricing/quote',{...quoteInput,subtotal:'1'})).status,400);
+  assert.equal((await post('pricing/quote',{...quoteInput,endDate:'2028-04-09'})).status,400);
+  assert.equal((await post('pricing/quote',{...quoteInput,vehicleId:randomUUID()})).status,404);
+  assert.equal((await get(priceRoute)).body.currency,'VND');
+  for (const dailyPrice of ['0','-10','100000000000000000000']) {
+    assert.equal((await put(priceRoute,{version,dailyPrice},owner)).status,400);
+  }
+  assert.equal((await put(priceRoute,{version,dailyPrice:'700000'},customer)).status,403);
+  assert.equal((await get(priceRoute+'/history',customer)).status,403);
+
+  const content='Điểm nhận xe theo địa điểm công bố trong hồ sơ xe.';
+  const requestPolicy=(category,content,headers=owner)=>post(url+'/policies',{category,content},headers);
+  const policyList=()=>get(url+'/policies');
+  assert.equal((await requestPolicy('PICKUP',content,customer)).status,403);
+  const policy=await requestPolicy('PICKUP',content);
+  assert.equal(policy.status,201);
+  const policyId=policy.body.id;
+  const policyPath='policies/'+policyId;
+  const decision='staff/rental-policies/'+policyId+'/review';
+  const reviewBody={version:1,action:'APPROVE',reason:'Đã đối chiếu nội dung'};
+  assert.deepEqual((await policyList()).body,[]);
+  assert.equal((await post(policyPath+'/submit',{version:1},owner)).status,201);
+  assert.deepEqual((await policyList()).body,[]);
+  assert.equal((await post(decision,reviewBody,owner)).status,403);
+  assert.equal((await post(decision,reviewBody,staff)).status,201);
+  assert.equal((await policyList()).body[0].source,'PROVIDER');
+  const initialQuote=await post('pricing/quote',quoteInput);
+  assert.equal(initialQuote.status,200);
+  assert.equal(initialQuote.body.subtotal,'1530000');
+  assert.equal(initialQuote.body.numberOfDays,3);
+  const policyVersionId=initialQuote.body.policies[0].policyVersionId;
+  const comparison=await Promise.all([
+    put(priceRoute,{version,dailyPrice:'600000',reason:'Thay đổi giá mẫu'},owner),
+    put(priceRoute,{version,dailyPrice:'600000',reason:'Thay đổi giá mẫu'},owner),
+  ]);
+  assert.deepEqual(comparison.map(r=>r.status).sort(),[200,409]);
+  version=comparison.find(r=>r.status===200).body.version;
+  const history=await get(priceRoute+'/history',owner);
+  assert.equal(history.body[0].previousDailyPrice,'510000');
+  assert.equal(history.body[0].reason,'Thay đổi giá mẫu');
+  assert.equal(history.body[1].dailyPrice,'510000');
+  const nextQuote=await post('pricing/quote',quoteInput);
+  assert.equal(nextQuote.body.subtotal,'1800000');
+  assert.notEqual(nextQuote.body.priceVersionId,initialQuote.body.priceVersionId);
+  assert.equal((await db.vehiclePrice.findUnique({where:{id:initialQuote.body.priceVersionId}})).dailyPrice.toFixed(0),'510000');
+
+  const revision=await put(policyPath,{version:1,content:content+' Điều khoản phụ phí mẫu.'},owner);
+  assert.equal(revision.status,200);
+  assert.equal(revision.body.version,2);
+  assert.equal(revision.body.approvalRequirement,'OWNER_APPROVAL_REQUIRED');
+  assert.equal((await post(policyPath+'/submit',{version:2},owner)).status,201);
+  assert.equal((await post(decision,{...reviewBody,version:2},staff)).status,409);
+  assert.equal((await policyList()).body[0].policyVersionId,policyVersionId);
+  await assert.rejects(()=>db.rentalPolicyVersion.update({where:{id:policyVersionId},data:{content:'Rewrite'}}));
+  await assert.rejects(()=>db.rentalPolicyVersion.delete({where:{id:policyVersionId}}));
+
+  let platformId, platformVersion;
+  const platform=await post('staff/rental-policies/platform',{category:'PICKUP',content},bearer(admin.token));
+  if (platformFixture) {
+    assert.equal(platform.status,409);
+    platformId=platformFixture.id;
+    const revised=await put('policies/'+platformId,{
+      version:platformFixture.versions[0].version,content,
+    },bearer(admin.token));
+    assert.equal(revised.status,200);
+    platformVersion=revised.body.version;
+  } else {
+    assert.equal(platform.status,201);
+    platformId=platform.body.id;
+    platformVersion=platform.body.versions[0].version;
+  }
+  const platformPath='policies/'+platformId;
+  const platformReview={...reviewBody,version:platformVersion};
+  assert.equal((await put(platformPath,{version:platformVersion,content},owner)).status,403);
+  assert.equal((await post(platformPath+'/submit',{version:platformVersion},bearer(admin.token))).status,201);
+  assert.equal((await post('staff/rental-policies/'+platformId+'/review',platformReview,bearer(admin.token))).status,403);
+  assert.equal((await post('staff/rental-policies/'+platformId+'/review',platformReview,bearer(adminReviewer.token))).status,201);
+  assert.equal((await policyList()).body[0].source,'PLATFORM');
+  assert.equal((await post('pricing/quote',quoteInput)).body.policies[0].source,'PLATFORM');
+  assert.equal((await remove(platformPath,{version:platformVersion},bearer(admin.token))).status,200);
+  assert.equal((await policyList()).body[0].policyVersionId,policyVersionId);
+  assert.equal((await remove(policyPath,{version:2},owner)).status,200);
+  assert.deepEqual((await policyList()).body,[]);
+  assert.equal((await db.rentalPolicyVersion.findUnique({where:{id:policyVersionId}})).content,content);
+
   updateVersion(await post(url+'/listing',{version,action:'PAUSE'},owner));
   assert.equal((await get(publicRoute)).status,404);
+  assert.equal((await post('pricing/quote',quoteInput)).status,404);
 
   const otherHost = await post('hosts/register',{legalFullName:'Chủ xe giả lập khác'},customer);
   const otherId = otherHost.body.providerId;
   await db.c2CHost.update({where:{providerId:otherId},data:{registrationStatus:'APPROVED',verificationStatus:'APPROVED'}});
   await db.provider.update({where:{id:otherId},data:{status:'APPROVED'}});
   assert.equal((await post('vehicles',{...body,providerId:otherId},customer)).status,409);
+});
+
+test('Public catalog folds Vietnamese, paginates numerically and gates detail, images and schedule', async () => {
+  const host = await createUser('catalog');
+  const reviewer = await createUser('catalog-reviewer',['STAFF']);
+  const registered = await post('hosts/register', {legalFullName:'Private catalog fixture'}, bearer(host.token));
+  assert.equal(registered.status, 201);
+  const providerId = registered.body.providerId;
+  const approval = await confirmHostFixture(providerId,reviewer.accountId);
+  const marker = randomBytes(5).toString('hex');
+  const keyword = 'dong ' + marker;
+  const raw = await sharp({create:{width:4,height:4,channels:3,background:'blue'}}).png().toBuffer();
+  const makeVehicle = (dailyPrice, published = true) => db.$transaction(async tx => {
+    const id = randomUUID(), photoId = randomUUID(), documentId = randomUUID();
+    const vin = 'SYN' + randomBytes(7).toString('hex').toUpperCase(), plate = '51A12345';
+    await tx.vehicle.create({data:{
+      id,providerId,providerType:'C2C',vin,plate,createdById:host.accountId,managerId:host.accountId,
+      details:{brand:'Đông '+marker,model:'Mẫu',category:'Sedan',seats:5,color:'Trắng',fuel:'Điện',
+        transmission:'Tự động',pickupLocation:'Đà Nẵng',internalComment:'private-marker'},
+      reviewStatus:published?'APPROVED':'DRAFT',listingStatus:published?'PUBLISHED':'HIDDEN',
+      operationStatus:published?'READY':'INACTIVE',
+    }});
+    await tx.vehicleOwnershipEvidence.create({data:{
+      id:documentId,providerId,vehicleRefId:id,normalizedVin:vin,legalOwnerName:'Private owner',
+      operatorType:'C2C',relationType:'SOLE_OWNER',documentKind:'REGISTRATION_CERT_REF',storageKey:'fixture/'+documentId,
+      sha256:sha(),mimeType:'image/png',sizeBytes:raw.length,verificationStatus:'APPROVED',submittedBy:host.accountId,
+    }});
+    await tx.vehicleOperatorRelationship.create({data:{
+      id:randomUUID(),providerId,vehicleRefId:id,normalizedVin:vin,evidenceId:documentId,relationType:'SOLE_OWNER',status:'ACTIVE',
+    }});
+    await tx.vehiclePrice.create({data:{id:randomUUID(),vehicleId:id,actorId:host.accountId,version:1,dailyPrice}});
+    await tx.vehicleMedia.createMany({data:[
+      {id:photoId,vehicleId:id,kind:'PHOTO',label:'Fixture',sha256:sha(),content:raw,isCover:true},
+      {id:randomUUID(),vehicleId:id,kind:'DOCUMENT',label:'Private fixture',sha256:sha(),content:raw,evidenceId:documentId},
+    ]});
+    return {id,photoId,documentId,vin};
+  });
+  const first = await makeVehicle('90000');
+  const second = await makeVehicle('1000000');
+  const draft = await makeVehicle('80000',false);
+  const find = (params) => get('vehicles/search?'+new URLSearchParams({keyword,...params}));
+
+  const firstPage = await find({keyword:'  DONG   '+marker,location:'da nang',category:'sedan',brand:'Đông '+marker,
+    transmission:'tu dong',fuelType:'dien',seats:'5',providerType:'C2C',sortBy:'price',limit:'1'});
+  assert.equal(firstPage.status,200,JSON.stringify(firstPage.body));
+  assert.equal(firstPage.body.total,2);
+  assert.deepEqual(firstPage.body.items.map(x=>x.id),[first.id]);
+  assert.deepEqual((await find({sortBy:'price',limit:'1',page:'2'})).body.items.map(x=>x.id),[second.id]);
+  assert.equal((await find({sortBy:'price',sortOrder:'desc',limit:'1'})).body.items[0].id,second.id);
+  assert.equal((await find({maxPrice:'99999'})).body.total,1);
+  assert.equal((await find({minPrice:'100',maxPrice:'10'})).status,400);
+  assert.equal((await find({minPrice:'1e5'})).status,400);
+  assert.equal((await find({limit:'25'})).status,400);
+  assert.equal((await find({unknown:'1'})).status,400);
+  assert.equal((await find({keyword:"%' OR 1=1 --"})).body.total,0);
+  assert.equal((await find({keyword:'Đông '+marker,providerType:'B2C'})).body.total,0);
+  assert.equal((await find({page:'3',limit:'1'})).body.total,2);
+  assert.equal((await get('vehicles/public/'+draft.id+'/catalog')).status,404);
+  assert.equal((await get('vehicles/public/'+randomUUID()+'/catalog')).status,404);
+  const detailPath = 'vehicles/public/'+first.id;
+  const detail = await get(detailPath+'/catalog');
+  assert.equal(detail.status,200);
+  assert.deepEqual(detail.body.photoIds,[first.photoId]);
+  assert.deepEqual(detail.body.provider,{type:'C2C',name:null,verified:true});
+  assert.ok(!JSON.stringify(detail.body).includes('Private'));
+  assert.ok(!JSON.stringify(detail.body).includes(first.vin));
+  assert.ok(!JSON.stringify(detail.body).includes('private-marker'));
+  assert.equal((await get(detailPath+'/photos/'+first.photoId)).status,200);
+  assert.equal((await get(detailPath+'/photos/'+second.photoId)).status,404);
+  const document = await db.vehicleMedia.findUniqueOrThrow({where:{evidenceId:first.documentId},select:{id:true}});
+  assert.equal((await get(detailPath+'/photos/'+document.id)).status,404);
+
+  const dates = {startDate:'2028-04-10',endDate:'2028-04-12'};
+  const lookup = (params={}) => get('vehicles/availability?'+new URLSearchParams({...dates,vehicleId:first.id,...params}));
+  assert.equal((await lookup()).body.items[0].status,'UNKNOWN');
+  assert.equal((await lookup({location:'ha noi'})).status,404);
+  assert.equal((await lookup({endDate:'2028-04-09'})).status,400);
+  assert.equal((await lookup({endDate:'2028-04-31'})).status,400);
+  assert.equal((await find({startDate:dates.startDate})).status,400);
+  syntheticSchedules.set(first.id, [{
+    vehicleId:first.id,start:new Date('2028-04-09T17:00:00Z'),end:new Date('2028-04-11T17:00:00Z'),
+    status:'CONFIRMED',releasedAt:null,
+  }]);
+  const both = await Promise.all([lookup(),lookup()]);
+  assert.deepEqual(both.map(result=>result.body.items[0].status),['UNAVAILABLE','UNAVAILABLE']);
+  assert.equal((await lookup({startDate:'2028-04-12',endDate:'2028-04-14'})).body.items[0].status,'AVAILABLE');
+  assert.equal((await find({...dates,maxPrice:'90000'})).body.items[0].availability,'UNAVAILABLE');
+  await db.hostVerification.update({where:{id:approval.id},data:{
+    decidedAt:new Date(Date.now()-86400_000),expiresAt:new Date(Date.now()-1000),
+  }});
+  assert.equal((await find({})).body.total,0);
+  assert.equal((await get(detailPath+'/catalog')).status,404);
+  await db.hostVerification.update({where:{id:approval.id},data:{expiresAt:new Date(Date.now()+86400_000)}});
+  assert.equal((await find({})).body.total,2);
+  await db.provider.update({where:{id:providerId},data:{status:'PENDING'}});
+  assert.equal((await find({})).body.total,0);
+  assert.equal((await get(detailPath+'/catalog')).status,404);
+  assert.equal((await get(detailPath+'/photos/'+first.photoId)).status,404);
+  assert.equal((await lookup()).status,404);
 });
 
 test('C2C host full lifecycle: register, submit docs, prevent self-approval, resubmit, STAFF approve', async () => {
@@ -435,6 +831,16 @@ test('B2C business verification gate, branches, contextual employee roles, revoc
   assert.equal(ownerCar.status,201);
   const managerCar = await post('vehicles',{...vehicleBody,vin:'SYN'+randomBytes(7).toString('hex'),branchId:b1.body.id},bearer(emp.token));
   assert.equal(managerCar.status,201);
+  const newManagerPrice=await put('vehicles/'+managerCar.body.id+'/pricing',{
+    version:managerCar.body.version,dailyPrice:'540000',
+  },bearer(emp.token));
+  assert.equal(newManagerPrice.status,200);
+  assert.equal((await put('vehicles/'+ownerCar.body.id+'/pricing',{
+    version:ownerCar.body.version,dailyPrice:'560000',
+  },bearer(emp.token))).status,403);
+  assert.equal((await put('vehicles/'+managerCar.body.id+'/pricing',{
+    version:newManagerPrice.body.version,dailyPrice:'550000',
+  },bearer(owner.token))).status,200);
   assert.equal((await post('vehicles',{...vehicleBody,branchId:b2.body.id},bearer(emp.token))).status,403);
   const {providerId: _provider, vin: _vin, dailyPrice: _price, ...editDetails} = vehicleBody;
   const edit = await patch('vehicles/'+ownerCar.body.id,{...editDetails,version:ownerCar.body.version,color:'Trắng'},bearer(emp.token));
@@ -471,6 +877,10 @@ test('B2C business verification gate, branches, contextual employee roles, revoc
     token:readOnlyInvite.body.devInviteToken,
   },bearer(outsider.token))).status,201);
   assert.equal((await get('vehicles/'+ownerCar.body.id,bearer(outsider.token))).status,200);
+  const restrictedDetail=await get('vehicles/'+managerCar.body.id,bearer(outsider.token));
+  assert.equal(restrictedDetail.status,200);
+  assert.deepEqual(restrictedDetail.body.prices,[]);
+  assert.ok(restrictedDetail.body.history.every(event=>event.action!=='PRICE_SET'));
   assert.equal((await patch('vehicles/'+ownerCar.body.id,{
     ...editDetails,version:moved.body.version,color:'Đen',
   },bearer(outsider.token))).status,403);
@@ -573,6 +983,48 @@ test('B2C business verification gate, branches, contextual employee roles, revoc
     bearer(emp.token),
   );
   assert.equal(afterRevoke.body.allowed, false);
+
+  const b2cVehicle=await db.vehicle.findUniqueOrThrow({where:{id:ownerCar.body.id}});
+  const evidenceId=randomUUID();
+  await db.$transaction(async tx=>{
+    await tx.vehicle.update({where:{id:b2cVehicle.id},data:{reviewStatus:'APPROVED',listingStatus:'PUBLISHED',operationStatus:'READY'}});
+    await tx.vehicleOwnershipEvidence.create({data:{
+      id:evidenceId,providerId:b2cVehicle.providerId,vehicleRefId:b2cVehicle.id,normalizedVin:b2cVehicle.vin,
+      legalOwnerName:'Business fixture',operatorType:'B2C',relationType:'SOLE_OWNER',documentKind:'REGISTRATION_CERT_REF',
+      storageKey:'fixture/'+evidenceId,sha256:sha(),mimeType:'image/png',sizeBytes:1,verificationStatus:'APPROVED',submittedBy:owner.accountId,
+    }});
+    await tx.vehicleOperatorRelationship.create({data:{
+      id:randomUUID(),providerId:b2cVehicle.providerId,vehicleRefId:b2cVehicle.id,businessBranchId:b1.body.id,
+      normalizedVin:b2cVehicle.vin,evidenceId,relationType:'SOLE_OWNER',status:'ACTIVE',
+    }});
+    await tx.vehicleMedia.create({data:{id:randomUUID(),vehicleId:b2cVehicle.id,kind:'PHOTO',label:'Fixture',sha256:sha(),
+      content:await sharp({create:{width:3,height:3,channels:3,background:'navy'}}).png().toBuffer(),isCover:true}});
+    await tx.identityDocumentReview.createMany({data:['CCCD','GPLX'].map(kind=>({
+      id:randomUUID(),accountId:staff.accountId,version:1,kind,status:'APPROVED',reviewerId:owner.accountId,
+      reason:'Synthetic B2C rental review',decidedAt:new Date(),validUntil:new Date(Date.now()+86400_000),
+    }))});
+  });
+  const b2cPolicy=await post('vehicles/'+b2cVehicle.id+'/policies',{
+    category:'RETURN',content:'Trao đổi với nhà cung cấp về điểm trả xe trước khi nhận xe.',
+  },bearer(owner.token));
+  assert.equal(b2cPolicy.status,201);
+  assert.equal((await post('policies/'+b2cPolicy.body.id+'/submit',{version:1},bearer(owner.token))).status,201);
+  assert.equal((await post('staff/rental-policies/'+b2cPolicy.body.id+'/review',{
+    version:1,action:'APPROVE',reason:'Synthetic operational review',
+  },bearer(staff.token))).status,201);
+  const b2cDates={vehicleId:b2cVehicle.id,startDate:'2030-06-10',endDate:'2030-06-12'};
+  const b2cQuote=await post('pricing/quote',b2cDates);
+  assert.equal(b2cQuote.status,200);
+  const b2cBooking=await post('bookings',{
+    ...b2cDates,requestKey:randomUUID(),priceVersionId:b2cQuote.body.priceVersionId,
+    policyVersionIds:b2cQuote.body.policies.map(x=>x.policyVersionId),
+  },bearer(staff.token));
+  assert.equal(b2cBooking.status,201);
+  const b2cBookingPath='provider/bookings/'+b2cBooking.body.id;
+  assert.equal((await get(b2cBookingPath,bearer(emp.token))).status,404);
+  assert.equal((await post(b2cBookingPath+'/approve',{},bearer(emp.token))).status,404);
+  assert.equal((await get(b2cBookingPath,bearer(outsider.token))).status,200);
+  assert.equal((await post(b2cBookingPath+'/approve',{},bearer(outsider.token))).status,201);
 
   // Soft-deactivate branch preserves history
   const deactivated = await post(

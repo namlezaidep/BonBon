@@ -121,6 +121,8 @@ export function StaffReviewPortal() {
           Chỉ tài khoản có vai trò STAFF được quyền xem và xét duyệt. Nghiêm cấm tự duyệt hồ sơ của chính mình.
         </p>
         <Link className="mt-3 inline-block font-semibold text-emerald-800 underline" href="/staff/xe">Xét duyệt hồ sơ xe</Link>
+        <Link className="ml-4 mt-3 inline-block font-semibold text-emerald-800 underline" href="/staff/chinh-sach-thue">Xét duyệt chính sách thuê</Link>
+        <Link className="ml-4 mt-3 inline-block font-semibold text-emerald-800 underline" href="/staff/yeu-cau-thue">Giám sát yêu cầu thuê</Link>
       </div>
 
       {errorMsg && (

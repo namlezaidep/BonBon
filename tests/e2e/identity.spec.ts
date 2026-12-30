@@ -1,4 +1,5 @@
 import {expect,test,type APIRequestContext,type Page} from '@playwright/test';
+import {authSlot} from './auth-budget';
 import {randomUUID} from 'node:crypto';
 
 const password='Synthetic browser password 4837';
@@ -16,6 +17,7 @@ async function signIn(page:Page,contact:string,secret:string) {
  await page.goto('/dang-nhap');
  await page.getByLabel('Email hoặc số điện thoại').fill(contact);
  await page.getByLabel('Mật khẩu',{exact:true}).fill(secret);
+ await authSlot('login');
  await page.getByRole('button',{name:'Đăng nhập',exact:true}).click();
  await expect(page.getByRole('heading',{name:'Tài khoản của bạn'})).toBeVisible();
 }
@@ -28,6 +30,7 @@ test('browser account lifecycle verifies contact, rotates cookies, resets passwo
  await page.getByLabel('Email hoặc số điện thoại').fill(contact);
  await page.getByLabel('Mật khẩu',{exact:true}).fill(password);
  const registered=page.waitForResponse(r=>r.url().endsWith('/api/account/register')&&r.request().method()==='POST');
+ await authSlot('register');
  await page.getByRole('button',{name:'Tạo tài khoản'}).click();
  expect((await registered).status()).toBe(202);
 

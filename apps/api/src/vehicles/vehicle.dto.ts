@@ -38,6 +38,7 @@ export class VehicleVersionDto {
 }
 export class VehiclePriceDto extends VehicleVersionDto {
   @ApiProperty({example:'450000'}) @Matches(/^[1-9]\d{0,19}$/) dailyPrice!:string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @Length(3,350) reason?:string;
 }
 export class VehicleReviewDto extends VehicleVersionDto {
   @ApiProperty({enum:reviewActions}) @IsIn(reviewActions) action!:typeof reviewActions[number];

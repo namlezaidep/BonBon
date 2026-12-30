@@ -9,10 +9,10 @@ type Branch={id:string;name:string;canCreate:boolean};
 type Media={id:string;kind:'PHOTO'|'DOCUMENT';label:string;isCover:boolean;position:number; evidence?:{legalOwnerName:string;relationType:string;verificationStatus:string}|null};
 type Summary={id:string;branchId:string|null;details:Record<string,unknown>;reviewStatus:string;listingStatus:string;operationStatus:string;
   duplicateFlags?:string[];prices?:{id:string;dailyPrice:string;effectiveAt:string}[]};
-type Vehicle=Summary & {providerId:string;version:number;vin:string;plate:string;engineNo?:string;media:Media[];canManage:boolean;
-  canSubmit:boolean;branches:Branch[];price:{dailyPrice:string}|null;
+type Vehicle=Omit<Summary,'prices'> & {providerId:string;version:number;vin:string;plate:string;engineNo?:string;media:Media[];canManage:boolean;
+  canSubmit:boolean;canPrice:boolean;canPolicy:boolean;branches:Branch[];price:{dailyPrice:string}|null;
   history:{id:string;action:string;reason?:string;version:number;createdAt:string}[];
-  prices:{id:string;dailyPrice:string;effectiveAt:string}[];
+  prices:{id:string;dailyPrice:string;effectiveAt:string;changeReason?:string|null}[];
   transfers:{id:string;fromBranchId:string;toBranchId:string;reason:string;transferredAt:string}[]};
 type Options={providerType:'C2C'|'B2C';canCreate:boolean;branches:Branch[]};
 const labels:Record<string,string>={
@@ -219,11 +219,17 @@ export function VehicleWorkspace({id,staff=false}:{id:string;staff?:boolean}) {
    <h2>Thông tin xe và giá thuê</h2>
    <p>Biển số {car.plate} · VIN {car.vin}</p>
    <p>{car.price?priceLabel(car.price.dailyPrice):'Chưa có giá'} · Tiền cọc chờ chính sách BonBon</p>
+   {car.canPolicy&&<Link href={'/xe/ho-so/'+id+'/chinh-sach'}>Quản lý chính sách thuê</Link>}
+   {!staff&&<Link href={'/xe/ho-so/'+id+'/an-toan'}>An toàn, sự cố và bảo hiểm</Link>}
    {editable&&<div className="vehicle-actions"><button onClick={()=>setEdit(!edit)}>{edit?'Đóng biểu mẫu':'Sửa thông tin xe'}</button>
-    <form onSubmit={e=>{e.preventDefault();void action('/price',readVehicle(e.currentTarget));}}>
+    {car.canPrice&&<form onSubmit={e=>{
+     e.preventDefault();
+     if(window.confirm('Áp dụng giá này cho các báo giá mới?')) void action('/pricing',readVehicle(e.currentTarget),'PUT');
+    }}>
      <label>Giá mới (VND/ngày) <input name="dailyPrice" inputMode="numeric" pattern="[1-9][0-9]{0,19}" required/></label>
+     <label>Lý do đổi giá <input name="reason" minLength={3} maxLength={350}/></label>
      <button disabled={busy}>Cập nhật giá</button>
-    </form></div>}
+    </form>}</div>}
    {edit&&editable&&<form onSubmit={e=>{e.preventDefault();void action('',readVehicle(e.currentTarget),'PATCH');}}>
     <p>Sửa thông tin sẽ đưa xe về bản nháp để xét duyệt lại.</p><VehicleFields value={car}/><button disabled={busy}>Lưu thông tin xe</button>
    </form>}
@@ -289,7 +295,9 @@ export function VehicleWorkspace({id,staff=false}:{id:string;staff?:boolean}) {
   </section>}
   <section className="vehicle-panel"><h2>Lịch sử hồ sơ</h2><ul>{car.history.map(event=><li key={event.id}>
    {labels[event.action]??event.action} · Bản #{event.version} · {new Date(event.createdAt).toLocaleString('vi-VN')}{event.reason?' · '+event.reason:''}
-  </li>)}</ul><h3>Lịch sử giá</h3><ul>{car.prices.map(price=><li key={price.id}>{priceLabel(price.dailyPrice)} · {new Date(price.effectiveAt).toLocaleString('vi-VN')}</li>)}</ul>
+  </li>)}</ul>{!!car.prices.length&&<><h3>Lịch sử giá</h3><ul>{car.prices.map(price=><li key={price.id}>
+   {priceLabel(price.dailyPrice)} · {new Date(price.effectiveAt).toLocaleString('vi-VN')}{price.changeReason?' · '+price.changeReason:''}
+  </li>)}</ul></>}
    {car.transfers.length>0&&<><h3>Lịch sử điều chuyển</h3><ul>{car.transfers.map(t=><li key={t.id}>{t.fromBranchId} đến {t.toBranchId} · {t.reason} · {new Date(t.transferredAt).toLocaleString('vi-VN')}</li>)}</ul></>}
   </section>
  </main>;

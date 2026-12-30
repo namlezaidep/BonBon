@@ -45,13 +45,21 @@ class AdminAccessDto {
 export class RolesService {
  constructor(private readonly db:PrismaService,private readonly audit:AuditService,private readonly config:ConfigService) {}
 
- async globalRoles(accountId:string):Promise<GlobalRole[]> {
-  const grants=await this.db.roleGrant.findMany({
+ async globalRoles(accountId:string,client:Prisma.TransactionClient=this.db):Promise<GlobalRole[]> {
+  const grants=await client.roleGrant.findMany({
    where:{...activeGrants(accountId),scopeId:null,branchId:null,profile:null,role:{in:[...globalRoles]}},
    select:{role:true},
   });
   const names=new Set(grants.map(grant=>grant.role));
   return globalRoles.filter(role=>names.has(role));
+ }
+
+ async isInternalControl(accountId:string,client:Prisma.TransactionClient=this.db):Promise<boolean> {
+  const grant=await client.roleGrant.findFirst({
+   where:{...activeGrants(accountId),scopeId:null,branchId:null,profile:'INTERNAL_CONTROL'},
+   select:{id:true},
+  });
+  return Boolean(grant);
  }
 
  async hasProviderRole(accountId:string,role:ProviderRole,providerId:string,branchId?:string) {

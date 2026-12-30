@@ -11,6 +11,7 @@ import {newRefreshToken,tokenHash} from './token';
 import {lockAccount} from '../database/account-lock';
 import {hashPassword,verifyPassword} from './password';
 type SessionResult={accountId:string;id:string;refreshToken:string;idleExpiresAt:Date};
+export const LOGIN_TABLE_LIMIT=100_000; // about 20 MB
 const invalid=()=>new UnauthorizedException('Invalid credentials or session');
 @Injectable()
 export class AuthService {
@@ -28,11 +29,18 @@ export class AuthService {
    refreshToken:session.refreshToken,tokenType:'Bearer',expiresIn,
    refreshExpiresIn:Math.max(0,Math.ceil((session.idleExpiresAt.getTime()-Date.now())/1000))};
  }
- private reserveLogin(key:string) {
+ private async reserveLogin(key:string,correlationId:string) {
   const now=Date.now();
-  for(const [id,entry] of this.loginAttempts) if(entry.until<=now) this.loginAttempts.delete(id);
+  // Every entry lives equally long, so the oldest come first.
+  for(const [id,entry] of this.loginAttempts) {if(entry.until>now) break; this.loginAttempts.delete(id);}
   const attempt=this.loginAttempts.get(key);
-  if((attempt&&attempt.count>=6)||(!attempt&&this.loginAttempts.size>=2048)) throw new HttpException('Too many requests',429);
+  if(attempt&&attempt.count>=6) {
+   // One row per blocked identifier and window, without the identifier and whether it exists.
+   if(attempt.count++===6) await this.audit.record(this.db,{correlationId,action:'LOGIN_THROTTLED'});
+   throw new HttpException('Too many requests',429);
+  }
+  // Full table: refuse rather than stop counting. Large enough that made-up identifiers cannot lock everyone out cheaply.
+  if(!attempt&&this.loginAttempts.size>=LOGIN_TABLE_LIMIT) throw new HttpException('Too many requests',429);
   if(attempt) attempt.count++;
   else this.loginAttempts.set(key,{count:1,until:now+300_000});
  }
@@ -40,7 +48,7 @@ export class AuthService {
   let contact:ReturnType<typeof normalizeContact>;
   try {contact=normalizeContact(raw);} catch{await this.audit.denied(correlationId);throw invalid();}
   const key=tokenHash(contact.kind+':'+contact.normalized);
-  this.reserveLogin(key);
+  await this.reserveLogin(key,correlationId);
   const found=await this.db.verifiedContact.findUnique({where:{kind_normalized:contact},include:{account:true}});
   // Avoid cheap early exit for nonexistent identities. Argon2id parameters default dev library, tune before production.
   const ok=found?await verifyPassword(found.account.passwordHash,password):(await hashPassword(password),false);

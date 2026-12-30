@@ -88,12 +88,12 @@ export class VehiclesService {
     await tx.vehicleEvent.create({data:{id:randomUUID(),vehicleId:vehicle.id,actorId:actor.accountId,version,action,
       reason:reason?.trim(),snapshot:{...projection,...extra}}});
     await this.audit.record(tx,{actorId:actor.accountId,correlationId,action:'VEHICLE_'+action,resourceType:'vehicle',
-      resourceId:vehicle.id,detail:projection});
+      resourceId:vehicle.id,detail:action==='PRICE_SET'||action==='CREATED'?{...projection,...extra}:projection});
   }
 
-  private async savePrice(tx:Prisma.TransactionClient,vehicle:Vehicle,actor:Actor,price:string) {
+  private async savePrice(tx:Prisma.TransactionClient,vehicle:Vehicle,actor:Actor,price:string,changeReason?:string) {
     await tx.vehiclePrice.create({data:{id:randomUUID(),vehicleId:vehicle.id,actorId:actor.accountId,
-      version:vehicle.version,dailyPrice:currentPrice(price)}});
+      version:vehicle.version,dailyPrice:currentPrice(price),changeReason}});
   }
 
   private async profile(tx:Prisma.TransactionClient,vehicle:Vehicle) {
@@ -118,7 +118,7 @@ export class VehiclesService {
         const vehicle=await tx.vehicle.create({data:{id:randomUUID(),providerId:body.providerId,...scope,vin,...identifiers,
           details:spec,createdById:actor.accountId,managerId:actor.accountId}});
         await this.savePrice(tx,vehicle,actor,body.dailyPrice);
-        await this.record(tx,actor,correlationId,vehicle,'CREATED');
+        await this.record(tx,actor,correlationId,vehicle,'CREATED',undefined,{dailyPrice:body.dailyPrice,currency:'VND'});
         return this.profile(tx,vehicle);
       }).then(async result=>{
         if (result) return result;
@@ -159,7 +159,7 @@ export class VehiclesService {
       this.db.vehicleEvent.findMany({where:{vehicleId:id,...(staff?{}:{action:{not:'NOTE'}})},orderBy:{createdAt:'desc'},take:100,
         select:{id:true,action:true,reason:true,version:true,createdAt:true,actorId:true,...(staff?{snapshot:true}:{})}}),
       this.db.vehiclePrice.findMany({where:{vehicleId:id},orderBy:{version:'desc'},take:100,
-        select:{id:true,version:true,dailyPrice:true,effectiveAt:true}}),
+        select:{id:true,version:true,dailyPrice:true,effectiveAt:true,changeReason:true}}),
       this.db.branchTransferHistory.findMany({where:{vehicleRefId:id,...(vehicle.businessId?{businessId:vehicle.businessId}:{})},
         take:100,orderBy:{transferredAt:'desc'}}),
     ]);
@@ -171,10 +171,14 @@ export class VehiclesService {
       canSubmit=await this.capability(actor,vehicle,'vehicle:create_or_submit');
     }
     const media=staff||canManage?profile.media:profile.media.filter(item=>item.kind==='PHOTO');
-    return {...profile,media,history,prices,transfers,canManage,canSubmit,branches:context?.branches??[]};
+    const canPrice=!staff&&await this.capability(actor,vehicle,'vehicle:manage_price');
+    const canPolicy=!staff&&await this.capability(actor,vehicle,'vehicle:manage_policy');
+    const priceAccess=staff||canPrice;
+    const visibleHistory=priceAccess?history:history.filter(event=>event.action!=='PRICE_SET');
+    return {...profile,media,history:visibleHistory,prices:priceAccess?prices:[],transfers,canManage,canSubmit,canPrice,canPolicy,branches:context?.branches??[]};
   }
 
-  private async capability(actor:Actor,vehicle:Vehicle,capability:'vehicle:update_existing'|'vehicle:create_or_submit') {
+  private async capability(actor:Actor,vehicle:Vehicle,capability:'vehicle:update_existing'|'vehicle:create_or_submit'|'vehicle:manage_price'|'vehicle:manage_policy') {
     try {await this.access.providerScope(this.db,actor,vehicle.providerId,vehicle.branchId,capability);return true;}
     catch(error) {if(error instanceof ForbiddenException) return false;throw error;}
   }
@@ -191,15 +195,34 @@ export class VehiclesService {
   }
 
   async price(actor:Actor,id:string,body:VehiclePriceDto,correlationId:string) {
+    const reason=body.reason?.trim();
+    if (body.reason!==undefined && (!reason || reason.length<3)) throw new BadRequestException();
     return this.db.$transaction(async tx=>{
       const vehicle=await this.lock(tx,id);
-      await this.providerWrite(tx,actor,vehicle,body.version);
+      await this.access.providerScope(tx,actor,vehicle.providerId,vehicle.branchId,'vehicle:manage_price',true);
+      this.checkVersion(vehicle,body.version);
       this.assertEditable(vehicle);
+      const previous=await tx.vehiclePrice.findFirst({where:{vehicleId:id},orderBy:{version:'desc'},select:{dailyPrice:true}});
       const next=await this.change(tx,vehicle);
-      await this.savePrice(tx,next,actor,body.dailyPrice);
-      await this.record(tx,actor,correlationId,next,'PRICE_SET',undefined,{dailyPrice:body.dailyPrice});
+      await this.savePrice(tx,next,actor,body.dailyPrice,reason);
+      await this.record(tx,actor,correlationId,next,'PRICE_SET',reason,{
+        dailyPrice:body.dailyPrice,previousDailyPrice:previous?.dailyPrice.toFixed(0)??null,currency:'VND',
+      });
       return this.profile(tx,next);
     });
+  }
+
+  async priceHistory(actor:Actor,id:string) {
+    const vehicle=await this.db.vehicle.findUnique({where:{id}});
+    if (!vehicle) throw new NotFoundException();
+    await this.access.providerScope(this.db,actor,vehicle.providerId,vehicle.branchId,'vehicle:manage_price');
+    const rows=await this.db.vehiclePrice.findMany({where:{vehicleId:id},orderBy:{version:'desc'},take:101});
+    return rows.slice(0,100).map((row,index)=>({
+      id:row.id,version:row.version,currency:'VND',dailyPrice:row.dailyPrice.toFixed(0),
+      previousDailyPrice:rows[index+1]?.dailyPrice.toFixed(0)??null,
+      effectiveAt:row.effectiveAt,updatedAt:row.effectiveAt,actorId:row.actorId,
+      reason:row.changeReason,status:index===0?'CURRENT':'SUPERSEDED',
+    }));
   }
 
   async upload(actor:Actor,id:string,body:VehicleMediaDto,file:UploadedVehicleFile|undefined,correlationId:string) {
@@ -427,32 +450,6 @@ export class VehiclesService {
       if (isUniqueViolation(error)) throw new ConflictException();
       throw error;
     }
-  }
-
-  async publicVehicle(id:string) {
-    const vehicle=await this.db.vehicle.findFirst({where:{id,listingStatus:'PUBLISHED',reviewStatus:'APPROVED',operationStatus:'READY'},
-      include:{provider:{include:{c2cHost:true,business:true,ownerAccount:{select:{status:true}}}},branch:true}});
-    if (!vehicle || vehicle.provider.status!=='APPROVED' || vehicle.provider.ownerAccount.status!=='ACTIVE' ||
-        (vehicle.providerType==='C2C' && vehicle.provider.c2cHost?.verificationStatus!=='APPROVED') ||
-        (vehicle.providerType==='B2C' && (vehicle.provider.business?.verificationStatus!=='APPROVED'||vehicle.branch?.status!=='ACTIVE'))) {
-      throw new NotFoundException();
-    }
-    const operator=await this.db.vehicleOperatorRelationship.findFirst({where:{vehicleRefId:id,providerId:vehicle.providerId,status:'ACTIVE',endedAt:null},
-      select:{evidence:{select:{verificationStatus:true,validFrom:true,validUntil:true}}}});
-    if (!operator||operator.evidence.verificationStatus!=='APPROVED'||!dateIsValid(operator.evidence)) throw new NotFoundException();
-    const [price,cover]=await Promise.all([
-      this.db.vehiclePrice.findFirst({where:{vehicleId:id},orderBy:{version:'desc'},select:{id:true,dailyPrice:true,effectiveAt:true}}),
-      this.db.vehicleMedia.findFirst({where:{vehicleId:id,isCover:true,kind:'PHOTO',removedAt:null},select:{id:true}}),
-    ]);
-    return {id,details:vehicle.details,price,coverId:cover?.id??null,depositVnd:null,depositStatus:'POLICY_NOT_CONFIGURED'};
-  }
-
-  async publicCover(id:string) {
-    const record=await this.publicVehicle(id);
-    if (!record.coverId) throw new NotFoundException();
-    const media=await this.db.vehicleMedia.findFirst({where:{id:record.coverId,vehicleId:id,kind:'PHOTO',removedAt:null,isCover:true},select:{content:true}});
-    if (!media) throw new NotFoundException();
-    return media.content;
   }
 
   async transfer(actor:Actor,id:string,body:VehicleTransferDto,correlationId:string) {

@@ -3,7 +3,7 @@ import sharp from 'sharp';
 
 export const FILE_LIMIT = 4*1024*1024;
 const formats = new Map([['jpeg','image/jpeg'],['png','image/png'],['webp','image/webp']]);
-export type UploadedVehicleFile = {buffer:Buffer; mimetype:string};
+export type UploadedVehicleFile = {buffer:Buffer; mimetype:string; originalname?:string};
 
 export async function normalizeVehicleFile(file:UploadedVehicleFile|undefined) {
   if (!file?.buffer.length || file.buffer.length>FILE_LIMIT || ![...formats.values()].includes(file.mimetype)) throw new BadRequestException();

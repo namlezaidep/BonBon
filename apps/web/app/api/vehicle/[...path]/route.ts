@@ -2,14 +2,17 @@ import {NextRequest,NextResponse} from 'next/server';
 import {ACCESS_COOKIE,allowedMutation,identityApi} from '@/lib/auth-server';
 
 type Context={params:Promise<{path:string[]}>};
-type Method='GET'|'POST'|'PATCH'|'DELETE';
+type Method='GET'|'POST'|'PUT'|'PATCH'|'DELETE';
 const id='[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
 const allowed:Record<Method,RegExp>={
- GET:new RegExp(`^(?:vehicles/(?:providers/${id}(?:/options)?|public/${id}(?:/cover)?|${id}(?:/media/${id})?)|staff/vehicles(?:/${id}(?:/media/${id})?)?)$`,'i'),
- POST:new RegExp(`^(?:vehicles(?:/${id}/(?:price|submit|listing|transfer|media|photos/order))?|staff/vehicles/${id}/review)$`,'i'),
+ GET:new RegExp(`^(?:vehicles/(?:search|availability|providers/${id}(?:/options)?|public/${id}(?:/cover|/catalog|/photos/${id})?|${id}(?:/media/${id}|/pricing(?:/history)?|/policies(?:/manage)?)?)|staff/(?:vehicles(?:/${id}(?:/media/${id})?)?|rental-policies))$`,'i'),
+ POST:new RegExp(`^(?:vehicles(?:/${id}/(?:price|submit|listing|transfer|media|photos/order|policies))?|policies/${id}/submit|staff/(?:vehicles/${id}/review|rental-policies/(?:platform|${id}/review)))$`,'i'),
+ PUT:new RegExp(`^(?:vehicles/${id}/pricing|policies/${id})$`,'i'),
  PATCH:new RegExp(`^vehicles/${id}$`,'i'),
- DELETE:new RegExp(`^vehicles/${id}/media/${id}$`,'i'),
+ DELETE:new RegExp(`^(?:vehicles/${id}/media/${id}|policies/${id})$`,'i'),
 };
+const bookingsGet=new RegExp(`^(?:bookings/(?:my|eligibility|${id})|(?:provider|staff)/bookings(?:/${id})?)$`,'i');
+const bookingsPost=new RegExp(`^(?:bookings(?:/${id}/cancel)?|provider/bookings/${id}/(?:approve|reject))$`,'i');
 const responseHeaders={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
 
 async function boundedBody(req:NextRequest,limit:number) {
@@ -34,10 +37,13 @@ async function boundedBody(req:NextRequest,limit:number) {
 
 async function forward(req:NextRequest,ctx:Context,method:Method) {
  const route=(await ctx.params).path.join('/');
- if (!allowed[method].test(route)) return new NextResponse(null,{status:404});
+ const bookingRoute=(method==='GET'&&bookingsGet.test(route))||(method==='POST'&&bookingsPost.test(route));
+ if (!bookingRoute&&!allowed[method].test(route)) return new NextResponse(null,{status:404});
  if (method!=='GET'&&!allowedMutation(req)) return new NextResponse(null,{status:403});
  const access=req.cookies.get(ACCESS_COOKIE)?.value;
- if (!access&&!route.startsWith('vehicles/public/')) return new NextResponse(null,{status:401});
+ const publicRead=method==='GET'&&(route.startsWith('vehicles/public/')||route==='vehicles/search'||route==='vehicles/availability'||
+   new RegExp(`^vehicles/${id}/(?:pricing|policies)$`,'i').test(route));
+ if (!access&&!publicRead) return new NextResponse(null,{status:401});
  let payload:ArrayBuffer|undefined;
  const mediaUpload=method==='POST'&&route.endsWith('/media');
  const contentType=req.headers.get('content-type')??'';
@@ -62,5 +68,6 @@ async function forward(req:NextRequest,ctx:Context,method:Method) {
 
 export function GET(req:NextRequest,ctx:Context){return forward(req,ctx,'GET');}
 export function POST(req:NextRequest,ctx:Context){return forward(req,ctx,'POST');}
+export function PUT(req:NextRequest,ctx:Context){return forward(req,ctx,'PUT');}
 export function PATCH(req:NextRequest,ctx:Context){return forward(req,ctx,'PATCH');}
 export function DELETE(req:NextRequest,ctx:Context){return forward(req,ctx,'DELETE');}

@@ -256,6 +256,7 @@ export function HostPortal() {
               {STATUS_LABELS[host.verificationStatus] ?? host.verificationStatus}
             </span>
             <Link className="font-semibold text-emerald-800 underline" href={'/xe/nha-cung-cap/' + host.providerId}>Quản lý xe</Link>
+            <Link className="font-semibold text-emerald-800 underline" href="/nha-cung-cap/yeu-cau-thue">Yêu cầu thuê xe</Link>
           </div>
         )}
       </div>

@@ -12,5 +12,16 @@ import {AuditModule} from './audit/audit.module';
 import {HealthModule} from './health/health.module';
 import {ProvidersModule} from './providers/providers.module';
 import {VehiclesModule} from './vehicles/vehicles.module';
-@Module({imports:[ConfigModule.forRoot({isGlobal:true,envFilePath:resolve(__dirname,'../../../.env'),validate:validateEnv}),ThrottlerModule.forRoot([{ttl:60000,limit:60}]),PrismaModule,AuthModule,UsersModule,RolesModule,AuditModule,HealthModule,ProvidersModule,VehiclesModule],providers:[{provide:APP_GUARD,useClass:ThrottlerGuard}]})
+import {PricingModule} from './pricing/pricing.module';
+import {BookingsModule} from './bookings/bookings.module';
+import {PaymentsModule} from './payments/payments.module';
+import {NotificationsModule} from './notifications/notifications.module';
+import {RefundsModule} from './refunds/refunds.module';
+import {DepositDeductionsModule} from './deposit-deductions/deposit-deductions.module';
+import {FinanceModule} from './finance/finance.module';
+import {PlatformFeesModule} from './platform-fees/platform-fees.module';
+import {ProviderPayoutsModule} from './provider-payouts/provider-payouts.module';
+import {RentalsModule} from './rentals/rentals.module';
+import {IncidentsModule} from './incidents/incidents.module';
+@Module({imports:[ConfigModule.forRoot({isGlobal:true,envFilePath:resolve(__dirname,'../../../.env'),validate:validateEnv}),ThrottlerModule.forRoot([{ttl:60000,limit:60}]),PrismaModule,AuthModule,UsersModule,RolesModule,AuditModule,HealthModule,ProvidersModule,VehiclesModule,PricingModule,BookingsModule,PaymentsModule,NotificationsModule,RefundsModule,DepositDeductionsModule,FinanceModule,PlatformFeesModule,ProviderPayoutsModule,RentalsModule,IncidentsModule],providers:[{provide:APP_GUARD,useClass:ThrottlerGuard}]})
 export class AppModule {}

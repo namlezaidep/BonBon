@@ -20,3 +20,33 @@ playwright-report/
 *.pem
 *.key
 docs/evidence/
+
+# Logs, build and temporary output
+logs/
+/build/
+apps/*/build/
+packages/*/build/
+*.tmp
+*.temp
+*.swp
+.DS_Store
+Thumbs.db
+
+# Local databases and backups
+pgdata/
+pg17data/
+backups/
+*.backup
+*.sql.gz
+*.tar
+*.7z
+
+# Keys and certificates
+*.p12
+*.pfx
+*.jks
+id_rsa*
+id_ed25519*
+
+# Personal tool settings
+.claude/settings.local.json
